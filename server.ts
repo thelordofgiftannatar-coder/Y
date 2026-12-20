@@ -284,6 +284,9 @@ Select all matching photo IDs and return a short helpful answer if the user aske
 
   if (!isProd) {
     const enableHmr = process.env.ENABLE_HMR === 'true' && process.env.DISABLE_HMR !== 'true';
+    if (!enableHmr) {
+      process.env.DISABLE_HMR = 'true';
+    }
     const vitePromise = createViteServer({
       server: {
         middlewareMode: true,
@@ -295,6 +298,24 @@ Select all matching photo IDs and return a short helpful answer if the user aske
     app.use(async (req, res, next) => {
       try {
         const vite = await vitePromise;
+        if (!enableHmr && req.path === '/@vite/client') {
+          const transformed = await vite.transformRequest('/@vite/client');
+          if (transformed?.code) {
+            const safeCode = transformed.code
+              .replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                '/* HMR WebSocket disabled */'
+              )
+              .replace(
+                'setupForwardConsoleHandler(transport, forwardConsole);',
+                '/* console forward disabled */'
+              );
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.end(safeCode);
+            return;
+          }
+        }
         vite.middlewares(req, res, next);
       } catch (err) {
         next(err);

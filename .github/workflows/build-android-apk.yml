@@ -24,8 +24,50 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure pre-installed Android SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "Android SDK directory not found at $SDK_ROOT"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "Using pre-installed Android SDK at $SDK_ROOT"
+
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -d "$SDK_ROOT/cmdline-tools" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+
+          if [ -n "$SDKMANAGER" ]; then
+            echo "Found sdkmanager at $SDKMANAGER"
+            { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+
+            MISSING_PKGS=""
+            [ -d "$SDK_ROOT/platform-tools" ] || MISSING_PKGS="$MISSING_PKGS platform-tools"
+            [ -d "$SDK_ROOT/platforms/android-35" ] || MISSING_PKGS="$MISSING_PKGS platforms;android-35"
+            [ -d "$SDK_ROOT/build-tools/35.0.0" ] || MISSING_PKGS="$MISSING_PKGS build-tools;35.0.0"
+
+            if [ -n "$MISSING_PKGS" ]; then
+              echo "Installing missing Android SDK packages:$MISSING_PKGS"
+              # shellcheck disable=SC2086
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" $MISSING_PKGS
+            else
+              echo "Required Android SDK 35 packages are already installed."
+            fi
+          else
+            echo "sdkmanager not found; continuing with pre-installed SDK packages."
+            [ -d "$SDK_ROOT/platforms/android-35" ] || echo "Warning: platforms/android-35 not found"
+            [ -d "$SDK_ROOT/build-tools/35.0.0" ] || echo "Warning: build-tools/35.0.0 not found"
+          fi
 
       - name: Install project dependencies
         run: |
@@ -43,17 +85,17 @@ jobs:
 
       - name: Install Capacitor & create Android project
         run: |
-          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
+          printf "sdk.dir=%s\n" "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}" > android/local.properties
 
       - name: Configure Android permissions & app icon
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
 
           manifest_path = Path("android/app/src/main/AndroidManifest.xml")
           text = manifest_path.read_text(encoding="utf-8")
@@ -75,7 +117,10 @@ jobs:
           manifest_path.write_text(text, encoding="utf-8")
           PY
 
-          python3 -m pip install --quiet pillow
+          if ! python3 -c "import PIL" 2>/dev/null; then
+            python3 -m pip install --quiet --break-system-packages pillow || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends python3-pil)
+          fi
+
           python3 - <<'PY'
           from pathlib import Path
           from PIL import Image
@@ -83,6 +128,10 @@ jobs:
           src = Path("public/pwa-512x512.png")
           if not src.exists():
               src = Path("public/assets/aistudio/1794786385400_d20ca9b5.jpg")
+          if not src.exists():
+              print("No icon source image found; keeping default launcher icon.")
+              raise SystemExit(0)
+
           img = Image.open(src).convert("RGBA")
 
           sizes = {
@@ -106,7 +155,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Collect APK artifact
         run: |
