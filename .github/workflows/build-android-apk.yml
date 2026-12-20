@@ -72,9 +72,9 @@ jobs:
       - name: Install project dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --legacy-peer-deps --no-audit --no-fund
           else
-            npm install --no-audit --no-fund
+            npm install --legacy-peer-deps --no-audit --no-fund
           fi
 
       - name: Build web app
@@ -86,6 +86,26 @@ jobs:
       - name: Install Capacitor & create Android project
         run: |
           npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          rm -f capacitor.config.ts
+          if [ ! -f capacitor.config.json ]; then
+            cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.billworld.gallery",
+            "appName": "Bill World",
+            "webDir": "dist",
+            "backgroundColor": "#000000",
+            "server": {
+              "androidScheme": "https",
+              "cleartext": true
+            },
+            "android": {
+              "backgroundColor": "#000000",
+              "allowMixedContent": true,
+              "webContentsDebuggingEnabled": false
+            }
+          }
+          JSON
+          fi
           if [ ! -d "android" ]; then
             npx cap add android
           fi
