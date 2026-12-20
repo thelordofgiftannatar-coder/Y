@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type InputHTMLAttributes } from 'react';
 import { FolderPlus, FolderUp, HardDrive, ImagePlus, X } from 'lucide-react';
 import type { CompressionPreset, UserProfile } from '../types/gallery';
 import { isSupportedMediaFile } from '../utils/compression';
@@ -240,8 +240,7 @@ export function AddFolderModal({
         <input
           ref={dirFallbackRef}
           type="file"
-          // @ts-expect-error webkitdirectory is non-standard
-          webkitdirectory=""
+          {...({ webkitdirectory: '' } as InputHTMLAttributes<HTMLInputElement>)}
           multiple
           className="hidden"
           onChange={(e) => {

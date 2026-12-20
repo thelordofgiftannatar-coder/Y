@@ -309,6 +309,14 @@ Select all matching photo IDs and return a short helpful answer if the user aske
               .replace(
                 'setupForwardConsoleHandler(transport, forwardConsole);',
                 '/* console forward disabled */'
+              )
+              .replace(
+                'else throw new SendBeforeConnectError("send was called before connect");',
+                'else return;'
+              )
+              .replace(
+                'else throw new SendBeforeConnectError("invoke was called before connect");',
+                'else return;'
               );
             res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache');
