@@ -1,0 +1,80 @@
+name: Build & Package Windows 11 PC App
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+      - name: Type-check
+        run: npm run lint
+      - name: Build web bundle
+        run: npm run build
+
+  package-windows11:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          if (Test-Path "package-lock.json") {
+            npm ci
+          } else {
+            npm install --no-audit --no-fund
+          }
+      - name: Build production bundle
+        run: npm run build
+      - name: Assemble Windows 11 PC Bundle
+        shell: pwsh
+        run: |
+          $OutDir = "release/Bill-World-Windows11"
+          New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+          $Items = @("dist", "public", "windows", "server.ts", "package.json", ".env.example", "README.md")
+          if (Test-Path "package-lock.json") { $Items += "package-lock.json" }
+          foreach ($Item in $Items) {
+            if (Test-Path $Item) {
+              Copy-Item $Item -Destination $OutDir -Recurse -Force
+            }
+          }
+          if (Test-Path "$OutDir/public/downloads") {
+            Remove-Item "$OutDir/public/downloads" -Recurse -Force
+          }
+          Compress-Archive -Path "$OutDir/*" -DestinationPath "release/Bill-World-Windows11.zip" -Force
+      - name: Upload Windows 11 PC Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bill-World-Windows11-PC
+          path: |
+            release/Bill-World-Windows11.zip
+            release/Bill-World-Windows11
+          retention-days: 30
+      - name: Attach to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/Bill-World-Windows11.zip

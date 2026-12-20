@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bw-bg" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191c18" />
+      <stop offset="55%" stop-color="#21261d" />
+      <stop offset="100%" stop-color="#121410" />
+    </linearGradient>
+    <linearGradient id="bw-gold" x1="120" y1="110" x2="400" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f3df7e" />
+      <stop offset="55%" stop-color="#e4c567" />
+      <stop offset="100%" stop-color="#b7963a" />
+    </linearGradient>
+    <linearGradient id="bw-emerald" x1="150" y1="160" x2="360" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8ecae6" />
+      <stop offset="100%" stop-color="#4ea8de" />
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bw-bg)" stroke="#3d4234" stroke-width="8" />
+  <rect x="108" y="108" width="296" height="296" rx="68" stroke="url(#bw-gold)" stroke-width="24" />
+  <circle cx="256" cy="256" r="76" stroke="url(#bw-gold)" stroke-width="20" />
+  <circle cx="256" cy="256" r="32" fill="url(#bw-emerald)" />
+  <circle cx="348" cy="164" r="18" fill="#f3df7e" />
+</svg>
