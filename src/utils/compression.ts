@@ -138,6 +138,21 @@ export function resolvePhotoTimestamp(
   return p.lastModified || p.exif?.originalLastModified || 0;
 }
 
+export function resolveUploadedTimestamp(
+  p: Pick<PhotoItem, 'uploadedAt' | 'ts' | 'lastModified' | 'exif'>
+): number {
+  if (typeof p.uploadedAt === 'number' && Number.isFinite(p.uploadedAt) && p.uploadedAt > 0) {
+    return p.uploadedAt;
+  }
+  return p.lastModified || p.exif?.originalLastModified || p.ts || 0;
+}
+
+export function isFallbackDateSource(dsrc?: string): boolean {
+  if (!dsrc) return true;
+  const s = dsrc.toLowerCase();
+  return s === 'file lastmodified' || s === 'upload' || s === 'unknown';
+}
+
 export function folderFromFile(f: File): string {
   if (isVideoFile(f)) return 'Videos';
   if (/screen[ _-]?shot/i.test(f.name)) return 'Screenshots';
@@ -344,6 +359,187 @@ function scanBufferForExifOrXmp(buf: ArrayBuffer, exif: ExifMetadata): { date: D
   return null;
 }
 
+function parseIptcCreationDate(bytes: Uint8Array): Date | null {
+  let y = 0;
+  let mo = 0;
+  let dy = 0;
+  let hh = 12;
+  let mm = 0;
+  let ss = 0;
+  let tzSuffix = '';
+  const maxYear = new Date().getFullYear() + 1;
+
+  for (let i = 0; i + 5 < bytes.length; i++) {
+    // IPTC tag marker 0x1c, record 0x02 (Application Record)
+    if (bytes[i] === 0x1c && bytes[i + 1] === 0x02) {
+      const dataset = bytes[i + 2];
+      const len = (bytes[i + 3] << 8) | bytes[i + 4];
+      if (len <= 0 || i + 5 + len > bytes.length || len > 32) continue;
+      if (dataset === 55 && len >= 8) {
+        let s = '';
+        for (let k = 0; k < 8; k++) s += String.fromCharCode(bytes[i + 5 + k]);
+        const m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+        if (m) {
+          const yr = Number(m[1]);
+          const mn = Number(m[2]);
+          const d = Number(m[3]);
+          if (yr >= 1990 && yr <= maxYear && mn >= 1 && mn <= 12 && d >= 1 && d <= 31) {
+            y = yr;
+            mo = mn;
+            dy = d;
+          }
+        }
+      } else if (dataset === 60 && len >= 6) {
+        let s = '';
+        for (let k = 0; k < len; k++) s += String.fromCharCode(bytes[i + 5 + k]);
+        const m = s.match(/^(\d{2})(\d{2})(\d{2})([+-]\d{4})?$/);
+        if (m) {
+          hh = Number(m[1]);
+          mm = Number(m[2]);
+          ss = Number(m[3]);
+          if (m[4]) {
+            tzSuffix = `${m[4].slice(0, 3)}:${m[4].slice(3)}`;
+          }
+        }
+      }
+      i += 4 + len;
+    }
+  }
+
+  if (y && mo && dy) {
+    if (tzSuffix) {
+      const iso = `${y}-${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}${tzSuffix}`;
+      const d = new Date(iso);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    const d = new Date(y, mo - 1, dy, hh, mm, ss);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return null;
+}
+
+function parsePngCreationTimeText(text: string): Date | null {
+  const idx = text.indexOf('Creation Time\0');
+  if (idx === -1) return null;
+  let val = text.slice(idx + 'Creation Time\0'.length);
+  // iTXt may have compression flag/method/language/translated keyword null bytes
+  if (val.length > 0 && val.charCodeAt(0) === 0) {
+    const parts = val.split('\0');
+    val = parts[parts.length - 1] || '';
+  }
+  val = val.replace(/\0.*$/, '').trim();
+  if (!val) return null;
+  const parsed = new Date(val);
+  const maxYear = new Date().getFullYear() + 1;
+  if (!Number.isNaN(parsed.getTime()) && parsed.getFullYear() >= 1990 && parsed.getFullYear() <= maxYear) {
+    return parsed;
+  }
+  return null;
+}
+
+function parseHeifExifItemLocation(metaBuf: ArrayBuffer): Array<{ offset: number; length: number }> {
+  const bytes = new Uint8Array(metaBuf);
+  const view = new DataView(metaBuf);
+  if (bytes.length < 24) return [];
+
+  // FullBox 'meta' header: 4 size + 4 'meta' + 1 version + 3 flags = 12 bytes
+  let pos = 12;
+  const exifItemIds = new Set<number>();
+  let ilocStart = -1;
+  let ilocEnd = -1;
+
+  while (pos + 8 <= bytes.length) {
+    const size = view.getUint32(pos, false);
+    const type = readAscii(view, pos + 4, 4);
+    if (size < 8 || pos + size > bytes.length) break;
+
+    if (type === 'iinf') {
+      const ver = bytes[pos + 8];
+      let entryCount = 0;
+      let p = pos + 12;
+      if (ver === 0) {
+        if (p + 2 <= pos + size) entryCount = view.getUint16(p, false);
+        p += 2;
+      } else {
+        if (p + 4 <= pos + size) entryCount = view.getUint32(p, false);
+        p += 4;
+      }
+      for (let i = 0; i < Math.min(entryCount, 256) && p + 8 <= pos + size; i++) {
+        const isize = view.getUint32(p, false);
+        const itype = readAscii(view, p + 4, 4);
+        if (isize < 8 || p + isize > pos + size) break;
+        if (itype === 'infe') {
+          const iver = bytes[p + 8];
+          let q = p + 12;
+          let itemId = 0;
+          if (iver === 2 && q + 8 <= p + isize) {
+            itemId = view.getUint16(q, false);
+            const itemType = readAscii(view, q + 4, 4);
+            if (itemType === 'Exif') exifItemIds.add(itemId);
+          } else if (iver === 3 && q + 10 <= p + isize) {
+            itemId = view.getUint32(q, false);
+            const itemType = readAscii(view, q + 6, 4);
+            if (itemType === 'Exif') exifItemIds.add(itemId);
+          }
+        }
+        p += isize;
+      }
+    } else if (type === 'iloc') {
+      ilocStart = pos + 8;
+      ilocEnd = pos + size;
+    }
+
+    pos += size;
+  }
+
+  if (exifItemIds.size === 0 || ilocStart < 0 || ilocEnd - ilocStart < 10) return [];
+
+  const ver = bytes[ilocStart];
+  const sizesByte = bytes[ilocStart + 4];
+  const offsetSize = (sizesByte >> 4) & 0x0f;
+  const lengthSize = sizesByte & 0x0f;
+  const sizesByte2 = bytes[ilocStart + 5];
+  const baseOffsetSize = (sizesByte2 >> 4) & 0x0f;
+  const indexSize = ver === 1 || ver === 2 ? sizesByte2 & 0x0f : 0;
+
+  let p = ilocStart + 6;
+  const itemCount =
+    ver < 2
+      ? view.getUint16(p, false)
+      : view.getUint32(p, false);
+  p += ver < 2 ? 2 : 4;
+
+  const readUint = (sz: number): number => {
+    if (sz === 0) return 0;
+    if (p + sz > ilocEnd) return 0;
+    let val = 0;
+    for (let k = 0; k < sz; k++) val = val * 256 + bytes[p + k];
+    p += sz;
+    return val;
+  };
+
+  const results: Array<{ offset: number; length: number }> = [];
+  for (let i = 0; i < Math.min(itemCount, 256) && p + 6 <= ilocEnd; i++) {
+    const itemId = ver < 2 ? view.getUint16(p, false) : view.getUint32(p, false);
+    p += ver < 2 ? 2 : 4;
+    if (ver === 1 || ver === 2) p += 2; // construction_method
+    p += 2; // data_reference_index
+    const baseOffset = readUint(baseOffsetSize);
+    if (p + 2 > ilocEnd) break;
+    const extentCount = view.getUint16(p, false);
+    p += 2;
+    for (let e = 0; e < Math.min(extentCount, 32); e++) {
+      if (indexSize > 0) readUint(indexSize);
+      const extOffset = readUint(offsetSize);
+      const extLength = readUint(lengthSize);
+      if (exifItemIds.has(itemId) && extLength > 10 && extLength <= 2_097_152) {
+        results.push({ offset: baseOffset + extOffset, length: extLength });
+      }
+    }
+  }
+  return results;
+}
+
 function parseQuickTimeIsoCreationDate(buf: ArrayBuffer): Date | null {
   const text = new TextDecoder('latin1').decode(buf);
   const maxYear = new Date().getFullYear() + 1;
@@ -467,49 +663,80 @@ export async function extractExifAndDate(
   };
 
   try {
-    const sliceSize = Math.min(file.size, 1_048_576);
+    const sliceSize = Math.min(file.size, 2_097_152);
     const buf = await file.slice(0, sliceSize).arrayBuffer();
     const b = new DataView(buf);
 
-    // 1. JPEG APP1 (EXIF & XMP), handling 0xFF padding bytes cleanly
+    // 1. JPEG APP1 (EXIF & XMP) & APP13 (IPTC Date/Time Created), dynamically reading oversized segments
     if (b.byteLength > 12 && b.getUint16(0) === 0xffd8) {
       let o = 2;
       let parsedDate: Date | null = null;
       let parsedSource = '';
+      let iptcDate: Date | null = null;
 
-      while (o < b.byteLength - 4) {
-        while (o < b.byteLength - 1 && b.getUint8(o) !== 0xff) o++;
-        while (o < b.byteLength - 1 && b.getUint8(o + 1) === 0xff) o++;
-        if (o + 2 > b.byteLength) break;
-        const marker = b.getUint16(o);
+      while (o + 4 <= file.size && o < 8_388_608) {
+        const markerBuf =
+          o + 4 <= b.byteLength
+            ? new DataView(buf, o, 4)
+            : new DataView(await file.slice(o, o + 4).arrayBuffer());
+        let b0 = markerBuf.getUint8(0);
+        let b1 = markerBuf.getUint8(1);
+        if (b0 !== 0xff) {
+          o++;
+          continue;
+        }
+        while (b1 === 0xff && o + 2 < file.size) {
+          o++;
+          const nextB =
+            o + 1 < b.byteLength
+              ? b.getUint8(o + 1)
+              : new DataView(await file.slice(o + 1, o + 2).arrayBuffer()).getUint8(0);
+          b1 = nextB;
+        }
+        const marker = (0xff << 8) | b1;
         if (marker === 0xffda || marker === 0xffd9) break; // SOS or EOI
         if (marker === 0xff01 || (marker >= 0xffd0 && marker <= 0xffd8)) {
           o += 2;
           continue;
         }
-        if (o + 4 > b.byteLength) break;
-        const len = b.getUint16(o + 2);
+        const len =
+          o + 4 <= b.byteLength
+            ? b.getUint16(o + 2)
+            : new DataView(await file.slice(o + 2, o + 4).arrayBuffer()).getUint16(0);
         if (len < 2) break;
 
-        if (marker === 0xffe1 && o + 10 < b.byteLength) {
-          if (b.getUint32(o + 4) === 0x45786966) {
-            exif.hasEmbeddedMetadata = true;
-            const d = parseTiffMetadata(b, o + 10, exif);
-            if (d && !parsedDate) {
-              parsedDate = d;
-              parsedSource = 'EXIF DateTimeOriginal';
-            }
-          } else {
-            const sig = readAscii(b, o + 4, 29);
-            if (sig.includes('ns.adobe.com/xap') || sig.includes('http://ns.adobe.com')) {
+        if ((marker === 0xffe1 || marker === 0xffed) && o + 2 + len <= file.size && len <= 1_048_576) {
+          const segBuf =
+            o + 2 + len <= b.byteLength
+              ? buf.slice(o + 4, o + 2 + len)
+              : await file.slice(o + 4, o + 2 + len).arrayBuffer();
+          const sv = new DataView(segBuf);
+
+          if (marker === 0xffe1 && segBuf.byteLength > 6) {
+            if (sv.getUint32(0) === 0x45786966) {
               exif.hasEmbeddedMetadata = true;
-              const xmpBytes = new Uint8Array(buf, o + 4, Math.min(len - 2, b.byteLength - o - 4));
-              const xmpText = new TextDecoder().decode(xmpBytes);
-              const xd = parseXmpDate(xmpText);
-              if (xd && !parsedDate) {
-                parsedDate = xd;
-                parsedSource = 'XMP metadata';
+              const d = parseTiffMetadata(sv, 6, exif);
+              if (d && !parsedDate) {
+                parsedDate = d;
+                parsedSource = 'EXIF DateTimeOriginal';
               }
+            } else {
+              const sig = readAscii(sv, 0, Math.min(29, segBuf.byteLength));
+              if (sig.includes('ns.adobe.com/xap') || sig.includes('http://ns.adobe.com')) {
+                exif.hasEmbeddedMetadata = true;
+                const xmpText = new TextDecoder().decode(new Uint8Array(segBuf));
+                const xd = parseXmpDate(xmpText);
+                if (xd && !parsedDate) {
+                  parsedDate = xd;
+                  parsedSource = 'XMP metadata';
+                }
+              }
+            }
+          } else if (marker === 0xffed && !iptcDate) {
+            const id = parseIptcCreationDate(new Uint8Array(segBuf));
+            if (id) {
+              exif.hasEmbeddedMetadata = true;
+              iptcDate = id;
             }
           }
         }
@@ -519,16 +746,19 @@ export async function extractExifAndDate(
       if (parsedDate) {
         return { date: parsedDate, source: parsedSource, exif };
       }
+      if (iptcDate) {
+        return { date: iptcDate, source: 'IPTC DateCreated', exif };
+      }
 
       const fallbackJpg = scanBufferForExifOrXmp(buf, exif);
       if (fallbackJpg) return { date: fallbackJpg.date, source: fallbackJpg.source, exif };
     }
 
-    // 2. PNG eXIf / XMP chunks (jumps across IDAT chunks anywhere in the file)
+    // 2. PNG eXIf / XMP / Creation Time chunks (jumps across IDAT chunks anywhere in the file)
     if (b.byteLength > 16 && b.getUint32(0) === 0x89504e47) {
       let o = 8;
       let steps = 0;
-      while (o + 12 <= file.size && steps < 256) {
+      while (o + 12 <= file.size && steps < 512) {
         steps++;
         const hdrBuf = await file.slice(o, o + 8).arrayBuffer();
         if (hdrBuf.byteLength < 8) break;
@@ -537,12 +767,12 @@ export async function extractExifAndDate(
         const type = readAscii(hv, 4, 4);
         if (!type) break;
 
-        if (type === 'eXIf' && o + 8 + chunkLen <= file.size && chunkLen <= 262144) {
+        if (type === 'eXIf' && o + 8 + chunkLen <= file.size && chunkLen <= 524288) {
           exif.hasEmbeddedMetadata = true;
           const chunkBuf = await file.slice(o + 8, o + 8 + chunkLen).arrayBuffer();
           const d = parseTiffMetadata(new DataView(chunkBuf), 0, exif);
           if (d) return { date: d, source: 'PNG eXIf metadata', exif };
-        } else if ((type === 'iTXt' || type === 'tEXt') && o + 8 + chunkLen <= file.size && chunkLen <= 262144) {
+        } else if ((type === 'iTXt' || type === 'tEXt') && o + 8 + chunkLen <= file.size && chunkLen <= 524288) {
           const chunkBuf = await file.slice(o + 8, o + 8 + chunkLen).arrayBuffer();
           const text = new TextDecoder().decode(new Uint8Array(chunkBuf));
           if (text.includes('ns.adobe.com') || text.includes('DateCreated') || text.includes('CreateDate') || text.includes('DateTimeOriginal')) {
@@ -550,30 +780,52 @@ export async function extractExifAndDate(
             const xd = parseXmpDate(text);
             if (xd) return { date: xd, source: 'PNG XMP metadata', exif };
           }
+          const ct = parsePngCreationTimeText(text);
+          if (ct) {
+            exif.hasEmbeddedMetadata = true;
+            return { date: ct, source: 'PNG Creation Time', exif };
+          }
         }
         if (type === 'IEND') break;
         o += 12 + chunkLen;
       }
     }
 
-    // 3. WebP RIFF EXIF / XMP chunks
+    // 3. WebP RIFF EXIF / XMP chunks (walks full file so trailing metadata chunks are never missed)
     if (
       b.byteLength > 20 &&
       readAscii(b, 0, 4) === 'RIFF' &&
       readAscii(b, 8, 4) === 'WEBP'
     ) {
       let o = 12;
-      while (o + 8 <= b.byteLength) {
-        const chunkId = readAscii(b, o, 4);
-        const chunkSize = b.getUint32(o + 4, true);
-        if (chunkId === 'EXIF' && o + 8 < b.byteLength) {
+      let steps = 0;
+      while (o + 8 <= file.size && steps < 256) {
+        steps++;
+        const hdrBuf =
+          o + 8 <= b.byteLength
+            ? buf.slice(o, o + 8)
+            : await file.slice(o, o + 8).arrayBuffer();
+        if (hdrBuf.byteLength < 8) break;
+        const hv = new DataView(hdrBuf);
+        const chunkId = readAscii(hv, 0, 4);
+        const chunkSize = hv.getUint32(4, true);
+        if (chunkId === 'EXIF' && o + 8 + chunkSize <= file.size && chunkSize <= 1_048_576) {
           exif.hasEmbeddedMetadata = true;
-          const tiffOff = readAscii(b, o + 8, 4) === 'Exif' ? o + 14 : o + 8;
-          const d = parseTiffMetadata(b, tiffOff, exif);
+          const chunkBuf =
+            o + 8 + chunkSize <= b.byteLength
+              ? buf.slice(o + 8, o + 8 + chunkSize)
+              : await file.slice(o + 8, o + 8 + chunkSize).arrayBuffer();
+          const cv = new DataView(chunkBuf);
+          const tiffOff = chunkSize >= 6 && readAscii(cv, 0, 4) === 'Exif' ? 6 : 0;
+          const d = parseTiffMetadata(cv, tiffOff, exif);
           if (d) return { date: d, source: 'WebP EXIF metadata', exif };
-        } else if (chunkId === 'XMP ' && o + 8 + chunkSize <= b.byteLength) {
+        } else if (chunkId === 'XMP ' && o + 8 + chunkSize <= file.size && chunkSize <= 1_048_576) {
           exif.hasEmbeddedMetadata = true;
-          const text = new TextDecoder().decode(new Uint8Array(buf, o + 8, Math.min(chunkSize, 65536)));
+          const chunkBuf =
+            o + 8 + chunkSize <= b.byteLength
+              ? buf.slice(o + 8, o + 8 + chunkSize)
+              : await file.slice(o + 8, o + 8 + chunkSize).arrayBuffer();
+          const text = new TextDecoder().decode(new Uint8Array(chunkBuf));
           const xd = parseXmpDate(text);
           if (xd) return { date: xd, source: 'WebP XMP metadata', exif };
         }
@@ -596,6 +848,45 @@ export async function extractExifAndDate(
         if (isHeifImage || box.type === 'meta') {
           const readLen = Math.min(box.size, 1_572_864);
           const boxBuf = await file.slice(box.offset, box.offset + readLen).arrayBuffer();
+
+          // Direct HEIC/AVIF item location parsing (reads Exif item inside mdat even with raw TIFF header)
+          if (box.type === 'meta') {
+            const exifLocs = parseHeifExifItemLocation(boxBuf);
+            for (const loc of exifLocs) {
+              if (loc.offset + loc.length <= file.size) {
+                const itemBuf = await file.slice(loc.offset, loc.offset + loc.length).arrayBuffer();
+                if (itemBuf.byteLength > 12) {
+                  const iv = new DataView(itemBuf);
+                  // HEIF Exif item starts with 4-byte exif_tiff_header_offset
+                  const relTiff = iv.getUint32(0, false);
+                  const tiffCandidate = 4 + relTiff;
+                  if (tiffCandidate + 8 <= itemBuf.byteLength) {
+                    const e = iv.getUint16(tiffCandidate);
+                    if (e === 0x4949 || e === 0x4d4d) {
+                      exif.hasEmbeddedMetadata = true;
+                      const d = parseTiffMetadata(iv, tiffCandidate, exif);
+                      if (d) {
+                        return {
+                          date: d,
+                          source: isHeifImage ? 'HEIC EXIF metadata' : 'EXIF DateTimeOriginal',
+                          exif,
+                        };
+                      }
+                    }
+                  }
+                  const itemScan = scanBufferForExifOrXmp(itemBuf, exif);
+                  if (itemScan) {
+                    return {
+                      date: itemScan.date,
+                      source: isHeifImage ? 'HEIC EXIF metadata' : itemScan.source,
+                      exif,
+                    };
+                  }
+                }
+              }
+            }
+          }
+
           const ex = scanBufferForExifOrXmp(boxBuf, exif);
           if (ex) {
             return {
@@ -606,7 +897,6 @@ export async function extractExifAndDate(
           }
         }
         if (box.type === 'moov') {
-          // Read beginning and tail of moov (mvhd is at start; udta/meta may be at start or end of moov)
           const headLen = Math.min(box.size, 1_048_576);
           const moovHead = await file.slice(box.offset, box.offset + headLen).arrayBuffer();
           const headDt = parseQuickTimeContainerDate(moovHead);
@@ -627,9 +917,7 @@ export async function extractExifAndDate(
       }
 
       // Fallback direct scan of header + tail buffer
-      const headScan = isHeifImage
-        ? scanBufferForExifOrXmp(buf, exif)
-        : null;
+      const headScan = isHeifImage ? scanBufferForExifOrXmp(buf, exif) : null;
       if (headScan) return { date: headScan.date, source: headScan.source, exif };
 
       const headQt = parseQuickTimeContainerDate(buf);
@@ -659,35 +947,70 @@ export async function extractExifAndDate(
     // ignore malformed EXIF/XMP/MP4 blocks
   }
 
-  // 6. Fallback to file name timestamp if present (supports YYYY-MM-DD HH.MM.SS / YYYYMMDD_HHMMSS / "at" formats)
+  // 6a. Google Pixel filenames store UTC time: PXL_YYYYMMDD_HHMMSS(mmm).jpg
+  const pxlMatch = file.name.match(/PXL_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(\d{3})?/i);
+  if (pxlMatch) {
+    const ms = pxlMatch[7] ? Number(pxlMatch[7]) : 0;
+    const d = new Date(
+      Date.UTC(+pxlMatch[1], +pxlMatch[2] - 1, +pxlMatch[3], +pxlMatch[4], +pxlMatch[5], +pxlMatch[6], ms)
+    );
+    if (!Number.isNaN(d.getTime())) {
+      return { date: d, source: 'file name (UTC)', exif };
+    }
+  }
+
+  // 6b. Standard phone / camera / screenshot filenames (supports 12h AM/PM too)
   const m = file.name.match(
-    /(19\d\d|20\d\d)[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:(?:[-_. T]|at|\s)+([01]\d|2[0-3])[-_.:]?([0-5]\d)[-_.:]?([0-5]\d))?/i
+    /(19\d\d|20\d\d)[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:(?:[-_. T]|at|\s)+(\d{1,2})[-_.:]([0-5]\d)[-_.:]([0-5]\d)(?:\s*(AM|PM))?|(?:[-_. T]|at|\s)+([01]\d|2[0-3])([0-5]\d)([0-5]\d))?/i
   );
   if (m) {
+    const yr = +m[1];
+    const mo = +m[2] - 1;
+    const dy = +m[3];
     if (m[4] !== undefined) {
+      let hh = Number(m[4]);
+      const mm = Number(m[5] || 0);
+      const ss = Number(m[6] || 0);
+      const ampm = m[7]?.toUpperCase();
+      if (ampm === 'PM' && hh < 12) hh += 12;
+      if (ampm === 'AM' && hh === 12) hh = 0;
+      if (hh >= 0 && hh <= 23) {
+        return { date: new Date(yr, mo, dy, hh, mm, ss), source: 'file name', exif };
+      }
+    } else if (m[8] !== undefined) {
       return {
-        date: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +(m[5] || 0), +(m[6] || 0)),
+        date: new Date(yr, mo, dy, +m[8], +m[9], +m[10]),
+        source: 'file name',
+        exif,
+      };
+    } else {
+      const lm = file.lastModified ? new Date(file.lastModified) : null;
+      const sameDay = lm && lm.getFullYear() === yr && lm.getMonth() === mo && lm.getDate() === dy;
+      return {
+        date: sameDay && lm ? lm : new Date(yr, mo, dy, 12, 0, 0),
         source: 'file name',
         exif,
       };
     }
-    const lm = file.lastModified ? new Date(file.lastModified) : null;
-    const sameDay =
-      lm &&
-      lm.getFullYear() === +m[1] &&
-      lm.getMonth() === +m[2] - 1 &&
-      lm.getDate() === +m[3];
-    return {
-      date: sameDay && lm ? lm : new Date(+m[1], +m[2] - 1, +m[3], 12, 0, 0),
-      source: 'file name',
-      exif,
-    };
   }
 
-  // 6b. 13-digit Unix millisecond timestamp in phone/messaging filenames (e.g. FB_IMG_1723749779123.jpg)
+  // 6c. 13-digit Unix millisecond timestamp in phone/messaging filenames (e.g. FB_IMG_1723749779123.jpg)
   const msMatch = file.name.match(/(?:^|[^0-9])(1[2-9]\d{11})(?:[^0-9]|$)/);
   if (msMatch) {
     const epochMs = Number(msMatch[1]);
+    if (epochMs >= 1262304000000 && epochMs <= Date.now() + 86400000 * 365) {
+      return {
+        date: new Date(epochMs),
+        source: 'file name timestamp',
+        exif,
+      };
+    }
+  }
+
+  // 6d. 10-digit Unix second timestamp in filenames (e.g. image_1734654123.jpg)
+  const secMatch = file.name.match(/(?:^|[^0-9])(1[2-9]\d{8})(?:[^0-9]|$)/);
+  if (secMatch) {
+    const epochMs = Number(secMatch[1]) * 1000;
     if (epochMs >= 1262304000000 && epochMs <= Date.now() + 86400000 * 365) {
       return {
         date: new Date(epochMs),

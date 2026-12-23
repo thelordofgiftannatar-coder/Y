@@ -118,6 +118,7 @@ export interface StoredPhotoRecord {
   date: string;
   time: string;
   ts: number;
+  uploadedAt?: number;
   lastModified?: number;
   dsrc: string;
   place: string;
@@ -159,6 +160,7 @@ function toStoredRecord(p: PhotoItem): StoredPhotoRecord {
     date: p.date,
     time: p.time,
     ts: p.ts,
+    uploadedAt: p.uploadedAt,
     lastModified: p.lastModified,
     dsrc: p.dsrc,
     place: p.place,
@@ -206,6 +208,7 @@ function hydrateRecord(r: StoredPhotoRecord): PhotoItem {
     name: r.name || `photo-${r.id}.jpg`,
     folder: r.folder || 'Camera',
     ts: normalizedTs,
+    uploadedAt: r.uploadedAt || r.lastModified || r.exif?.originalLastModified || normalizedTs,
     lastModified: r.lastModified || r.exif?.originalLastModified || normalizedTs,
     date: r.date || formatIsoDate(d),
     time: r.time || d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),

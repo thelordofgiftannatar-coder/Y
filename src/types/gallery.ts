@@ -20,6 +20,8 @@ export type LayoutMode = 'comfortable' | 'compact' | 'large';
 export type SortMode =
   | 'newest'
   | 'oldest'
+  | 'uploaded_newest'
+  | 'uploaded_oldest'
   | 'largest'
   | 'smallest'
   | 'name_asc'
@@ -64,8 +66,9 @@ export interface PhotoItem {
   folder: string;
   date: string;
   time: string;
-  ts: number;
-  lastModified?: number;
+  ts: number; // Original creation / capture timestamp (never overwritten by upload time)
+  uploadedAt?: number; // When the item was imported/uploaded into Bill World
+  lastModified?: number; // Original file.lastModified reported by OS/browser
   dsrc: string;
   place: string;
   desc?: string;

@@ -17,6 +17,7 @@ import {
   MoreVertical,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Share2,
   SlidersHorizontal,
@@ -29,7 +30,15 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { CompressionPreset, PhotoItem, UserProfile } from '../types/gallery';
-import { formatBytes, formatVideoDuration, isVideoMedia, longDate, shortDate } from '../utils/compression';
+import {
+  formatBytes,
+  formatVideoDuration,
+  isFallbackDateSource,
+  isVideoMedia,
+  longDate,
+  resolveUploadedTimestamp,
+  shortDate,
+} from '../utils/compression';
 
 interface PhotoOpenerProps {
   photos: PhotoItem[];
@@ -52,6 +61,9 @@ interface PhotoOpenerProps {
   onSetProfileCover: (profileId: string, photoId: number) => void;
   onToggleMainOpenerForProfiles: (enabled: boolean) => void;
   onRecompress: (photoId: number, preset: CompressionPreset) => Promise<void>;
+  onRescanMetadata?: (
+    photoId: number
+  ) => Promise<{ updated: boolean; source: string; dateStr: string }>;
   slideshowActive?: boolean;
   onToggleSlideshow?: () => void;
   onVideoEnded?: () => void;
@@ -81,6 +93,7 @@ export function PhotoOpener({
   onSetProfileCover,
   onToggleMainOpenerForProfiles,
   onRecompress,
+  onRescanMetadata,
   slideshowActive = false,
   onToggleSlideshow,
   onVideoEnded,
@@ -98,6 +111,7 @@ export function PhotoOpener({
   const [showAddTo, setShowAddTo] = useState(false);
   const [hudHidden, setHudHidden] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [rescanBusy, setRescanBusy] = useState(false);
   const [recompressing, setRecompressing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [tagDraft, setTagDraft] = useState('');
@@ -476,7 +490,8 @@ export function PhotoOpener({
     try {
       const blob = photo.ob || photo.blob;
       const file = new File([blob], photo.name || 'bill-world-photo.jpg', {
-        type: blob.type || 'image/jpeg',
+        type: blob.type || (isVideoMedia(photo) ? 'video/mp4' : 'image/jpeg'),
+        lastModified: photo.ts || photo.lastModified || Date.now(),
       });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({ files: [file], title: photo.name });
@@ -545,7 +560,8 @@ export function PhotoOpener({
           <button
             onClick={() => setShowInfo((v) => !v)}
             className="min-w-0 rounded-xl px-2 py-1 text-left transition hover:bg-white/10"
-            aria-label="Toggle photo details"
+            aria-label={`Toggle photo details (created ${longDate(photo.date)})`}
+            title={`Date created: ${longDate(photo.date)} ${photo.time || ''} (${photo.dsrc})`}
           >
             <div className="flex items-center gap-1 text-[17px] font-medium leading-tight text-white">
               <span className="truncate">{shortDate(photo.date)}</span>
@@ -1131,15 +1147,39 @@ export function PhotoOpener({
 
             {/* Preserved Original File & EXIF/XMP Metadata */}
             <div className="mb-4 rounded-2xl bg-[var(--sf)] p-3.5">
-              <div className="mb-2 flex items-center justify-between">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--tx2)]">
                   Original File Metadata
                 </span>
-                <span className="text-[11px] font-medium text-emerald-400">
-                  Original preserved
-                </span>
+                {onRescanMetadata ? (
+                  <button
+                    type="button"
+                    disabled={rescanBusy}
+                    onClick={async () => {
+                      setRescanBusy(true);
+                      try {
+                        const result = await onRescanMetadata(photo.id);
+                        showToastMsg(
+                          result.updated
+                            ? `Restored date: ${result.dateStr} (${result.source})`
+                            : `Kept date from ${result.source}`
+                        );
+                      } finally {
+                        setRescanBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ln)]/40 px-2 py-1 text-[11px] font-medium text-[var(--ac)] transition hover:bg-white/5 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${rescanBusy ? 'animate-spin' : ''}`} />
+                    {rescanBusy ? 'Scanning...' : 'Re-scan Date'}
+                  </button>
+                ) : (
+                  <span className="text-[11px] font-medium text-emerald-400">
+                    Original preserved
+                  </span>
+                )}
               </div>
-              <div className="font-mono-num space-y-1 text-xs text-[var(--tx)]">
+              <div className="font-mono-num space-y-1.5 text-xs text-[var(--tx)]">
                 <div className="flex justify-between gap-2">
                   <span className="text-[var(--tx2)]">File</span>
                   <span className="truncate text-right">
@@ -1147,8 +1187,26 @@ export function PhotoOpener({
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
+                  <span className="text-[var(--tx2)]">Date Created</span>
+                  <span className="text-right font-semibold text-emerald-400">
+                    {photo.ts ? new Date(photo.ts).toLocaleString() : `${longDate(photo.date)} ${photo.time || ''}`}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
                   <span className="text-[var(--tx2)]">Date Source</span>
-                  <span className="text-right">{photo.dsrc}</span>
+                  <span
+                    className={`text-right ${
+                      isFallbackDateSource(photo.dsrc) ? 'text-amber-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {photo.dsrc}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[var(--tx2)]">Date Uploaded</span>
+                  <span className="text-right text-[var(--tx2)]">
+                    {new Date(resolveUploadedTimestamp(photo)).toLocaleString()}
+                  </span>
                 </div>
                 {photo.exif?.dateTimeOriginal && (
                   <div className="flex justify-between gap-2">
@@ -1159,15 +1217,24 @@ export function PhotoOpener({
                     </span>
                   </div>
                 )}
-                {(photo.lastModified || photo.exif?.originalLastModified) && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--tx2)]">File Modified</span>
-                    <span className="text-right">
-                      {new Date(
-                        photo.lastModified || photo.exif?.originalLastModified || photo.ts
-                      ).toLocaleString()}
-                    </span>
-                  </div>
+                {(photo.lastModified || photo.exif?.originalLastModified) &&
+                  Math.abs(
+                    (photo.lastModified || photo.exif?.originalLastModified || 0) -
+                      (photo.ts || 0)
+                  ) > 60_000 && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[var(--tx2)]">File Modified</span>
+                      <span className="text-right text-[var(--tx2)]">
+                        {new Date(
+                          photo.lastModified || photo.exif?.originalLastModified || photo.ts
+                        ).toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                {isFallbackDateSource(photo.dsrc) && (
+                  <p className="mt-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 font-sans text-[11px] leading-snug text-amber-200">
+                    No embedded camera date was found in this file (your browser or messaging app may have stripped it). Use Re-scan Date or set the original creation date below.
+                  </p>
                 )}
                 {photo.exif && (photo.exif.make || photo.exif.model || photo.exif.iso || photo.exif.aperture) && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--ln)]/20 pt-1.5">
@@ -1195,24 +1262,33 @@ export function PhotoOpener({
               </div>
             </div>
 
-            {/* Editable Date, Time, Place, Folder */}
+            {/* Editable Date Created, Time, Place, Folder */}
             <div className="space-y-2.5">
               <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="date"
-                  value={photo.date}
-                  onChange={(e) => e.target.value && onUpdateDateTime(photo.id, e.target.value)}
-                  className="rounded-xl border border-[var(--ln)]/50 bg-[var(--sf)] px-3 py-2 text-sm text-[var(--tx)] outline-none focus:border-[var(--ac)]"
-                />
-                <input
-                  type="time"
-                  value={photo.ts ? new Date(photo.ts).toTimeString().slice(0, 5) : '12:00'}
-                  onChange={(e) => e.target.value && onUpdateDateTime(photo.id, undefined, e.target.value)}
-                  className="rounded-xl border border-[var(--ln)]/50 bg-[var(--sf)] px-3 py-2 text-sm text-[var(--tx)] outline-none focus:border-[var(--ac)]"
-                />
+                <label className="flex flex-col gap-1">
+                  <span className="px-1 text-[11px] text-[var(--tx2)]">Created date</span>
+                  <input
+                    key={`date-${photo.id}-${photo.date}`}
+                    type="date"
+                    value={photo.date}
+                    onChange={(e) => e.target.value && onUpdateDateTime(photo.id, e.target.value)}
+                    className="rounded-xl border border-[var(--ln)]/50 bg-[var(--sf)] px-3 py-2 text-sm text-[var(--tx)] outline-none focus:border-[var(--ac)]"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="px-1 text-[11px] text-[var(--tx2)]">Created time</span>
+                  <input
+                    key={`time-${photo.id}-${photo.ts}`}
+                    type="time"
+                    value={photo.ts ? new Date(photo.ts).toTimeString().slice(0, 5) : '12:00'}
+                    onChange={(e) => e.target.value && onUpdateDateTime(photo.id, undefined, e.target.value)}
+                    className="rounded-xl border border-[var(--ln)]/50 bg-[var(--sf)] px-3 py-2 text-sm text-[var(--tx)] outline-none focus:border-[var(--ac)]"
+                  />
+                </label>
               </div>
 
               <input
+                key={`place-${photo.id}`}
                 type="text"
                 placeholder="Add place or city..."
                 defaultValue={photo.place || ''}
@@ -1221,6 +1297,7 @@ export function PhotoOpener({
               />
 
               <input
+                key={`folder-${photo.id}`}
                 type="text"
                 list="bw-folder-list"
                 placeholder="Folder name"

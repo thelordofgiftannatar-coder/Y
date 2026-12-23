@@ -67,6 +67,7 @@ import {
   MONTHS,
   processVideoFile,
   resolvePhotoTimestamp,
+  resolveUploadedTimestamp,
 } from './utils/compression';
 import {
   kvGet,
@@ -89,7 +90,7 @@ import { ImportModal } from './components/ImportModal';
 import { ThemeModal } from './components/ThemeModal';
 import { CollectionsPanel, type PanelTab } from './components/CollectionsPanel';
 import { ReelOverlay } from './components/ReelOverlay';
-import { SORT_OPTIONS, SortBySheet } from './components/SortBySheet';
+import { getOppositeSortMode, SORT_OPTIONS, SortBySheet } from './components/SortBySheet';
 import { PhotosViewModal, type PhotosLayoutChoice } from './components/PhotosViewModal';
 import { AddFolderModal } from './components/AddFolderModal';
 import { WindowsOpenerModal } from './components/WindowsOpenerModal';
@@ -133,6 +134,10 @@ const SYNONYMS: Record<string, string> = {
 
 const SORT_LABEL_BY_MODE: Record<SortMode, string> = Object.fromEntries(
   SORT_OPTIONS.map((o) => [o.id, o.label])
+) as Record<SortMode, string>;
+
+const SORT_SHORT_LABEL_BY_MODE: Record<SortMode, string> = Object.fromEntries(
+  SORT_OPTIONS.map((o) => [o.id, o.shortLabel])
 ) as Record<SortMode, string>;
 
 export default function App() {
@@ -345,7 +350,7 @@ export default function App() {
       }
       setHydrated(true);
 
-      // Re-scan stored original blobs whose date came from file lastModified so phone EXIF/HEIC/video creation dates are restored
+      // Re-scan stored original blobs whose date came from file lastModified or older filename parsing so original EXIF/HEIC/WebP/PNG/video/AM-PM creation dates are restored
       if (storedPhotos.length > 0) {
         const candidates = storedPhotos.filter(
           (p) =>
@@ -353,7 +358,9 @@ export default function App() {
             p.dsrc !== 'your edit' &&
             p.dsrc !== 'camera EXIF' &&
             p.dsrc !== 'collage' &&
-            (p.dsrc === 'file lastModified' || !p.exif?.hasEmbeddedMetadata)
+            (p.dsrc === 'file lastModified' ||
+              p.dsrc === 'file name' ||
+              !p.exif?.hasEmbeddedMetadata)
         );
         if (candidates.length > 0) {
           const recovered = new Map<
@@ -368,7 +375,13 @@ export default function App() {
                 lastModified: item.lastModified || item.exif?.originalLastModified || item.ts,
               });
               const res = await extractExifAndDate(virtualFile);
-              if (res.source !== 'file lastModified' && (res.exif.hasEmbeddedMetadata || item.dsrc === 'file lastModified')) {
+              const foundBetterSource =
+                (res.source !== 'file lastModified' &&
+                  (res.exif.hasEmbeddedMetadata || item.dsrc === 'file lastModified')) ||
+                (res.source === 'file name' &&
+                  item.dsrc === 'file name' &&
+                  Math.abs(res.date.getTime() - item.ts) > 60_000);
+              if (foundBetterSource) {
                 recovered.set(item.id, {
                   date: formatIsoDate(res.date),
                   time: res.date.toLocaleTimeString('en-US', {
@@ -385,12 +398,13 @@ export default function App() {
             }
           }
           if (recovered.size > 0 && active) {
+            const patchedToPersist: PhotoItem[] = [];
             setPhotos((prev) =>
               prev.map((p) => {
                 const patch = recovered.get(p.id);
                 if (!patch) return p;
                 const dt = new Date(patch.ts);
-                return {
+                const updated: PhotoItem = {
                   ...p,
                   ...patch,
                   tags: Array.from(
@@ -401,8 +415,13 @@ export default function App() {
                     ])
                   ),
                 };
+                patchedToPersist.push(updated);
+                return updated;
               })
             );
+            if (patchedToPersist.length > 0) {
+              void putPhotosToDb(patchedToPersist);
+            }
           }
         }
       }
@@ -613,6 +632,14 @@ export default function App() {
     []
   );
 
+  const uploadedNewestSort = useCallback(
+    (a: PhotoItem, b: PhotoItem) =>
+      resolveUploadedTimestamp(b) - resolveUploadedTimestamp(a) ||
+      resolvePhotoTimestamp(b) - resolvePhotoTimestamp(a) ||
+      b.id - a.id,
+    []
+  );
+
   const livePhotos = useMemo(
     () => photos.filter((p) => !p.del).sort(newestSort),
     [photos, newestSort]
@@ -633,10 +660,16 @@ export default function App() {
     const list = Object.values(map);
     list.forEach((f) => f.items.sort(newestSort));
     const latestTs = (f: { name: string; items: PhotoItem[] }) =>
-      f.items[0] ? f.items[0].ts || f.items[0].lastModified || 0 : 0;
+      f.items[0] ? resolvePhotoTimestamp(f.items[0]) : 0;
+    const latestUploadTs = (f: { name: string; items: PhotoItem[] }) =>
+      f.items.length ? Math.max(...f.items.map(resolveUploadedTimestamp)) : 0;
     switch (sortMode) {
       case 'oldest':
         return list.sort((a, b) => latestTs(a) - latestTs(b) || a.name.localeCompare(b.name));
+      case 'uploaded_newest':
+        return list.sort((a, b) => latestUploadTs(b) - latestUploadTs(a) || a.name.localeCompare(b.name));
+      case 'uploaded_oldest':
+        return list.sort((a, b) => latestUploadTs(a) - latestUploadTs(b) || a.name.localeCompare(b.name));
       case 'largest':
         return list.sort((a, b) => b.size - a.size);
       case 'smallest':
@@ -776,6 +809,7 @@ export default function App() {
         ]);
 
         const creationTs = date.getTime();
+        const uploadedAt = Date.now();
         const newPhoto: PhotoItem = {
           id,
           profileId: targetProfileId,
@@ -784,6 +818,7 @@ export default function App() {
           date: formatIsoDate(date),
           time: date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           ts: creationTs,
+          uploadedAt,
           lastModified: file.lastModified || creationTs,
           dsrc: source,
           place: '',
@@ -1117,11 +1152,15 @@ export default function App() {
 
     const sorted = [...base];
     if (view === 'recent') {
-      return sorted.sort(newestSort);
+      return sorted.sort(uploadedNewestSort);
     }
     switch (sortMode) {
       case 'oldest':
         return sorted.sort((a, b) => newestSort(b, a));
+      case 'uploaded_newest':
+        return sorted.sort(uploadedNewestSort);
+      case 'uploaded_oldest':
+        return sorted.sort((a, b) => uploadedNewestSort(b, a));
       case 'largest':
         return sorted.sort((a, b) => (b.originalSize || 0) - (a.originalSize || 0) || newestSort(a, b));
       case 'smallest':
@@ -1134,37 +1173,50 @@ export default function App() {
       default:
         return sorted.sort(newestSort);
     }
-  }, [currentFolder, livePhotos, lockedUnlocked, newestSort, photos, profileFilterId, searchResult, sortMode, view]);
+  }, [currentFolder, livePhotos, lockedUnlocked, newestSort, photos, profileFilterId, searchResult, sortMode, uploadedNewestSort, view]);
 
-  // Group displayed photos by day/month when date-sorted, preserving exact date & time ordering within each section
+  // Group displayed photos by day/month when date-sorted (creation date or upload date), keeping youngest above and oldest below by default
   const groupedTimeline = useMemo(() => {
-    if (sortMode !== 'newest' && sortMode !== 'oldest') {
+    const isCreatedSort = sortMode === 'newest' || sortMode === 'oldest';
+    const isUploadedSort = sortMode === 'uploaded_newest' || sortMode === 'uploaded_oldest';
+    if (!isCreatedSort && !isUploadedSort) {
       return displayedPhotos.length
         ? [[`__sorted__${sortMode}`, displayedPhotos] as [string, PhotoItem[]]]
         : [];
     }
+    const useUploadDate = view === 'recent' || isUploadedSort;
+    const isOldestFirst = sortMode === 'oldest' || sortMode === 'uploaded_oldest';
+    const getTs = useUploadDate ? resolveUploadedTimestamp : resolvePhotoTimestamp;
+    const getDateKey = (p: PhotoItem) => {
+      const iso = useUploadDate ? formatIsoDate(new Date(resolveUploadedTimestamp(p))) : p.date;
+      return zoomMode === 'month' ? iso.slice(0, 7) : iso;
+    };
+
     const groups: Record<string, PhotoItem[]> = {};
     for (const p of displayedPhotos) {
-      const key = zoomMode === 'month' ? p.date.slice(0, 7) : p.date;
+      const key = getDateKey(p);
       if (!groups[key]) groups[key] = [];
       groups[key].push(p);
     }
+    const cmp = (a: PhotoItem, b: PhotoItem) =>
+      useUploadDate ? uploadedNewestSort(a, b) : newestSort(a, b);
     const entries = Object.entries(groups).map(([k, list]) => {
-      const ordered = [...list].sort((a, b) =>
-        sortMode === 'oldest' ? newestSort(b, a) : newestSort(a, b)
-      );
+      const ordered = [...list].sort((a, b) => (isOldestFirst ? cmp(b, a) : cmp(a, b)));
       return [k, ordered] as [string, PhotoItem[]];
     });
-    const groupTs = (list: PhotoItem[]) =>
-      list.length ? Math.max(...list.map(resolvePhotoTimestamp)) : 0;
-    return sortMode === 'oldest'
+    const groupTs = (list: PhotoItem[]) => {
+      if (!list.length) return 0;
+      const vals = list.map(getTs);
+      return isOldestFirst ? Math.min(...vals) : Math.max(...vals);
+    };
+    return isOldestFirst
       ? entries.sort(
           (a, b) => groupTs(a[1]) - groupTs(b[1]) || a[0].localeCompare(b[0])
         )
       : entries.sort(
           (a, b) => groupTs(b[1]) - groupTs(a[1]) || b[0].localeCompare(a[0])
         );
-  }, [displayedPhotos, newestSort, sortMode, zoomMode]);
+  }, [displayedPhotos, newestSort, sortMode, uploadedNewestSort, view, zoomMode]);
 
   // Open photo in Main Photo Opener
   const openInMainOpener = useCallback((list: PhotoItem[], index: number) => {
@@ -1284,6 +1336,7 @@ export default function App() {
     setPhotos((prev) => prev.map((p) => (p.id === photoId ? { ...p, ...patch } : p)));
 
   const updatePhotoDateTime = (photoId: number, newDate?: string, newTime?: string) => {
+    let updatedItem: PhotoItem | null = null;
     setPhotos((prev) =>
       prev.map((p) => {
         if (p.id !== photoId) return p;
@@ -1296,15 +1349,74 @@ export default function App() {
           const [hh, mm] = newTime.split(':').map(Number);
           d.setHours(hh, mm, 0, 0);
         }
-        return {
+        const next: PhotoItem = {
           ...p,
           ts: d.getTime(),
           date: formatIsoDate(d),
           time: d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           dsrc: 'your edit',
+          tags: Array.from(
+            new Set([
+              ...p.tags.filter((t) => !/^\d{4}$/.test(t) && !MONTHS.includes(t)),
+              MONTHS[d.getMonth()],
+              String(d.getFullYear()),
+            ])
+          ),
         };
+        updatedItem = next;
+        return next;
       })
     );
+    if (updatedItem) {
+      void putPhotosToDb([updatedItem]);
+    }
+  };
+
+  const handleRescanPhotoMetadata = async (
+    photoId: number
+  ): Promise<{ updated: boolean; source: string; dateStr: string }> => {
+    const item = photosRef.current.find((p) => p.id === photoId);
+    if (!item || !item.ob) {
+      return { updated: false, source: item?.dsrc || 'unknown', dateStr: item?.date || '' };
+    }
+    const virtualFile = new File([item.ob], item.name, {
+      type: item.exif?.originalMimeType || item.ob.type || undefined,
+      lastModified: item.lastModified || item.exif?.originalLastModified || item.ts,
+    });
+    const res = await extractExifAndDate(virtualFile);
+    const nextTs = res.date.getTime();
+    const nextDate = formatIsoDate(res.date);
+    const nextTime = res.date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const changed =
+      Math.abs(nextTs - (item.ts || 0)) > 1000 ||
+      res.source !== item.dsrc ||
+      Boolean(res.exif.hasEmbeddedMetadata && !item.exif?.hasEmbeddedMetadata);
+
+    if (changed) {
+      const updated: PhotoItem = {
+        ...item,
+        ts: nextTs,
+        date: nextDate,
+        time: nextTime,
+        dsrc: res.source,
+        exif: {
+          ...item.exif,
+          ...res.exif,
+          originalLastModified: item.lastModified || item.exif?.originalLastModified || nextTs,
+        },
+        tags: Array.from(
+          new Set([
+            ...item.tags.filter((t) => !/^\d{4}$/.test(t) && !MONTHS.includes(t)),
+            MONTHS[res.date.getMonth()],
+            String(res.date.getFullYear()),
+          ])
+        ),
+      };
+      setPhotos((prev) => prev.map((p) => (p.id === photoId ? updated : p)));
+      await putPhotosToDb([updated]);
+      return { updated: true, source: res.source, dateStr: `${nextDate} ${nextTime}` };
+    }
+    return { updated: false, source: item.dsrc, dateStr: `${item.date} ${item.time}` };
   };
 
   const handleDescribePhotoWithAi = async (photo: PhotoItem) => {
@@ -1463,9 +1575,10 @@ export default function App() {
   const handleShareSelected = async () => {
     if (!selectedPhotos.length) return;
     const files = selectedPhotos.slice(0, 10).map((p) => {
-      const b = p.blob || p.ob;
+      const b = p.ob || p.blob;
       return new File([b], p.name || `photo-${p.id}.jpg`, {
-        type: b.type || 'image/jpeg',
+        type: b.type || (isVideoMedia(p) ? 'video/mp4' : 'image/jpeg'),
+        lastModified: p.ts || p.lastModified || Date.now(),
       });
     });
 
@@ -1534,6 +1647,7 @@ export default function App() {
         date: formatIsoDate(now),
         time: now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
         ts: now.getTime(),
+        uploadedAt: now.getTime(),
         lastModified: now.getTime(),
         dsrc: 'collage',
         place: '',
@@ -2643,13 +2757,29 @@ export default function App() {
               {/* Day / Month Zoom Toggle (Animated Spring Pill) + Sort By + Select */}
               {(groupedTimeline.length > 0 || selectMode || view !== 'photos') && (
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => setSortSheetOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ln)]/40 bg-[var(--sf)] px-3 py-1.5 text-xs font-medium text-[var(--tx)] transition hover:border-[var(--ac)]"
-                >
-                  <ArrowUpDown className="h-3.5 w-3.5 text-[var(--ac)]" />
-                  <span>{SORT_LABEL_BY_MODE[sortMode]}</span>
-                </button>
+                <div className="inline-flex items-center overflow-hidden rounded-xl border border-[var(--ln)]/40 bg-[var(--sf)]">
+                  <button
+                    onClick={() => setSortSheetOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--tx)] transition hover:bg-white/5"
+                    title={`Sort order: ${SORT_LABEL_BY_MODE[sortMode]}`}
+                  >
+                    <ArrowUpDown className="h-3.5 w-3.5 text-[var(--ac)]" />
+                    <span>{SORT_SHORT_LABEL_BY_MODE[sortMode]}</span>
+                  </button>
+                  <button
+                    onClick={() => setSortMode((m) => getOppositeSortMode(m))}
+                    className="border-l border-[var(--ln)]/30 px-2 py-1.5 text-[var(--tx2)] transition hover:bg-white/5 hover:text-[var(--ac)]"
+                    aria-label="Reverse sort direction"
+                    title={`Switch to ${SORT_LABEL_BY_MODE[getOppositeSortMode(sortMode)]}`}
+                  >
+                    {sortMode === 'oldest' ||
+                    sortMode === 'uploaded_oldest' ||
+                    sortMode === 'smallest' ||
+                    sortMode === 'name_asc'
+                      ? '↑'
+                      : '↓'}
+                  </button>
+                </div>
 
                 <div className="relative flex items-center rounded-xl bg-[var(--sf)] p-1 text-xs">
                   {(['day', 'month'] as const).map((zm) => (
@@ -3582,6 +3712,7 @@ export default function App() {
           }
           onToggleMainOpenerForProfiles={(enabled) => setMainOpenerForProfiles(enabled)}
           onRecompress={handleRecompressPhoto}
+          onRescanMetadata={handleRescanPhotoMetadata}
           slideshowActive={slideshowActive}
           onToggleSlideshow={() => setSlideshowActive((v) => !v)}
           onVideoEnded={() => {
