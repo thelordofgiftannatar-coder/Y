@@ -31,9 +31,10 @@ This repository includes two ready-to-run GitHub Actions workflows:
 - Download **`Bill-World-Android-APK`** (`Bill-World-Android.apk`) from the workflow run artifacts (or from GitHub **Releases** when you push a tag like `v1.0.0`).
 
 ### 2. Windows 11 PC App (`.github/workflows/build-windows11.yml`)
-- Type-checks (`npm run lint`) and builds the app (`npm run build`).
-- Packages **`Bill-World-Windows11.zip`** containing `dist`, `public`, `windows/`, `server.ts`, `package.json`, `.env.example`, and `README.md`.
-- Download **`Bill-World-Windows11-PC`** from the workflow run artifacts (or from GitHub **Releases** on `v*` tags).
+- Type-checks (`npm run lint`), builds the web bundle (`npm run build`), and packages two ready-to-run Windows executables via **Electron**:
+  - **`Bill-World-Windows-Setup`** (`Bill-World-Setup.exe`) — Standard setup wizard with Desktop & Start Menu shortcuts, app icon, and uninstaller. No Node.js or coding tools needed.
+  - **`Bill-World-Windows-Portable`** (`Bill-World-Portable.exe`) — Single standalone portable `.exe` you can double-click from any folder or USB drive (stores its library right next to the `.exe` in `BillWorldData/` when writable).
+- Download either file from the **Actions** run artifacts (or from GitHub **Releases** on `v*` tags).
 
 ## Running Locally
 
@@ -48,8 +49,8 @@ Open `http://localhost:3000`.
 
 ## Installing on Windows 11 PC
 
-1. **Via Microsoft Edge / Chrome**: Open the running app and click **Install App** in the top bar (or address bar). Assign image/video extensions in **Settings → Apps → Default apps → Bill World**.
-2. **Via Included Scripts**: Run `windows\install-windows11-app.ps1` in PowerShell to create Desktop & Start Menu shortcuts using `public\app-icon.ico`, or double-click `windows\launch-win11.bat`.
+1. **Setup Installer (Recommended)**: Download **`Bill-World-Setup.exe`** from GitHub **Actions** (or **Releases**) and double-click it. It installs Bill World with Desktop and Start Menu shortcuts and an uninstaller.
+2. **Portable (No Install)**: Download **`Bill-World-Portable.exe`** and double-click it anywhere—no installation required.
 
 ## Production Build
 

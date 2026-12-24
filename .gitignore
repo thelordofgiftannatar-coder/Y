@@ -6,6 +6,9 @@ coverage/
 android/
 release/
 public/downloads/*.zip
+electron/node_modules/
+electron/dist/
+electron/build/
 .DS_Store
 *.log
 .env*

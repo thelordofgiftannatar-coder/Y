@@ -1,0 +1,76 @@
+{
+  "name": "bill-world",
+  "productName": "Bill World",
+  "version": "1.0.0",
+  "description": "Bill World — Pure-Black Photo & Video Gallery and Main Photo Opener for Windows 11",
+  "main": "main.cjs",
+  "author": "Bill World",
+  "private": true,
+  "scripts": {
+    "build:win": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.billworld.gallery",
+    "productName": "Bill World",
+    "copyright": "Copyright © Bill World",
+    "asar": true,
+    "forceCodeSigning": false,
+    "directories": {
+      "buildResources": "build",
+      "output": "../release"
+    },
+    "files": [
+      "main.cjs",
+      "package.json",
+      "dist/**/*",
+      "build/icon.ico"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "signAndEditExecutable": true
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Bill World",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "artifactName": "Bill-World-Setup.exe"
+    },
+    "portable": {
+      "artifactName": "Bill-World-Portable.exe"
+    },
+    "fileAssociations": [
+      {
+        "ext": ["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "heic", "heif"],
+        "name": "Image File",
+        "role": "Viewer",
+        "icon": "build/icon.ico"
+      },
+      {
+        "ext": ["mp4", "webm", "mov", "m4v", "mkv"],
+        "name": "Video File",
+        "role": "Viewer",
+        "icon": "build/icon.ico"
+      }
+    ]
+  }
+}
