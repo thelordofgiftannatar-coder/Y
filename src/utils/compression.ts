@@ -1496,6 +1496,8 @@ export interface CompressionResult {
   displayBlob: Blob;
   thumbBlob: Blob;
   origBlob: Blob;
+  colorTags?: string[];
+  dHash?: string;
 }
 
 const PRESET_CONFIG: Record<CompressionPreset, { maxDim: number; quality: number }> = {
@@ -1504,23 +1506,106 @@ const PRESET_CONFIG: Record<CompressionPreset, { maxDim: number; quality: number
   lossless: { maxDim: 4096, quality: 0.94 },
 };
 
+function computeColorTagsFromCanvas(srcCanvas: HTMLCanvasElement, aspect: number): string[] {
+  const c = document.createElement('canvas');
+  c.width = 24;
+  c.height = 24;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return [];
+  ctx.drawImage(srcCanvas, 0, 0, 24, 24);
+  const d = ctx.getImageData(0, 0, 24, 24).data;
+  const hb = new Array<number>(8).fill(0);
+  let L = 0;
+  let S = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i] / 255;
+    const g = d[i + 1] / 255;
+    const b = d[i + 2] / 255;
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    const df = mx - mn;
+    L += mx;
+    S += mx ? df / mx : 0;
+    if (df > 0.15 && mx > 0.2) {
+      const h =
+        (mx === r ? ((g - b) / df + 6) % 6 : mx === g ? (b - r) / df + 2 : (r - g) / df + 4) * 60;
+      const bucket =
+        h < 15 || h >= 345
+          ? 0
+          : h < 45
+          ? 1
+          : h < 70
+          ? 2
+          : h < 165
+          ? 3
+          : h < 195
+          ? 4
+          : h < 255
+          ? 5
+          : h < 290
+          ? 6
+          : 7;
+      hb[bucket] += df;
+    }
+  }
+  const n = d.length / 4;
+  const names = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
+  const tags: string[] = [];
+  L /= n;
+  S /= n;
+  if (S < 0.12) tags.push('monochrome');
+  else {
+    const m = Math.max(...hb);
+    if (m > 0) tags.push(names[hb.indexOf(m)]);
+  }
+  if (L < 0.3) tags.push('dark');
+  else if (L > 0.72) tags.push('bright');
+  tags.push(aspect > 1.15 ? 'landscape' : aspect < 0.87 ? 'portrait' : 'square');
+  return tags;
+}
+
+function computeDHashFromCanvas(srcCanvas: HTMLCanvasElement): string {
+  const c = document.createElement('canvas');
+  c.width = 9;
+  c.height = 8;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return '';
+  ctx.drawImage(srcCanvas, 0, 0, 9, 8);
+  const d = ctx.getImageData(0, 0, 9, 8).data;
+  let hash = '';
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const a = y * 36 + x * 4;
+      const b = a + 4;
+      const la = d[a] * 0.3 + d[a + 1] * 0.6 + d[a + 2] * 0.1;
+      const lb = d[b] * 0.3 + d[b + 1] * 0.6 + d[b + 2] * 0.1;
+      hash += la > lb ? '1' : '0';
+    }
+  }
+  return hash.split('1').length - 1 < 6 ? '' : hash;
+}
+
 export async function compressImagePipeline(
   origBlob: Blob,
   preset: CompressionPreset = 'balanced',
-  fileName = 'image.jpg'
+  fileName = 'image.jpg',
+  options?: { fastSkipDisplay?: boolean }
 ): Promise<CompressionResult> {
   const t0 = performance.now();
   const decoded = await decodeImageSource(origBlob);
   const { source, width, height, cleanup } = decoded;
+  const aspectRatio = width / Math.max(1, height);
   const origFormat = (origBlob.type.split('/')[1] || fileName.split('.').pop() || 'IMG')
     .toUpperCase()
     .replace('JPEG', 'JPG');
 
   try {
     const cfg = PRESET_CONFIG[preset];
+    const fast = Boolean(options?.fastSkipDisplay);
 
-    // 1. Fast Thumbnail (480px max)
-    const thumbScale = Math.min(1, 480 / Math.max(width, height));
+    // 1. Fast Thumbnail (380px in fast bulk mode, 480px otherwise)
+    const maxThumb = fast ? 380 : 480;
+    const thumbScale = Math.min(1, maxThumb / Math.max(width, height));
     const tw = Math.max(1, Math.round(width * thumbScale));
     const th = Math.max(1, Math.round(height * thumbScale));
     const thumbCanvas = document.createElement('canvas');
@@ -1529,16 +1614,35 @@ export async function compressImagePipeline(
     const tCtx = thumbCanvas.getContext('2d');
     if (tCtx) {
       tCtx.imageSmoothingEnabled = true;
-      tCtx.imageSmoothingQuality = 'high';
+      tCtx.imageSmoothingQuality = fast ? 'medium' : 'high';
       tCtx.drawImage(source, 0, 0, tw, th);
     }
-    const { blob: thumbBlob } = await canvasToBestBlob(thumbCanvas, 0.76, true);
 
-    // 2. Optimized Display Asset
+    // Compute colorTags & dHash directly from the already-drawn canvas (avoids 2 extra image decodes)
+    let colorTags: string[] = [];
+    let dHash = '';
+    try {
+      colorTags = computeColorTagsFromCanvas(thumbCanvas, aspectRatio);
+      dHash = computeDHashFromCanvas(thumbCanvas);
+    } catch {
+      // ignore tainted canvas errors
+    }
+
+    const { blob: thumbBlob } = await canvasToBestBlob(thumbCanvas, fast ? 0.72 : 0.76, true);
+
+    // 2. Display Asset — skip expensive full-res re-encoding in fast bulk mode or for already-compact files
     let displayBlob = origBlob;
     let compressedFormat = origFormat;
 
-    if (preset === 'lossless' && origBlob.size <= 3_500_000) {
+    const alreadyCompactWeb =
+      (origFormat === 'JPG' || origFormat === 'WEBP' || origFormat === 'PNG') &&
+      origBlob.size <= 1_800_000;
+
+    if (
+      fast ||
+      (preset === 'lossless' && origBlob.size <= 3_500_000) ||
+      (preset === 'balanced' && alreadyCompactWeb && Math.max(width, height) <= cfg.maxDim)
+    ) {
       displayBlob = origBlob;
       compressedFormat = origFormat;
     } else {
@@ -1567,7 +1671,7 @@ export async function compressImagePipeline(
     return {
       width,
       height,
-      aspectRatio: width / Math.max(1, height),
+      aspectRatio,
       originalSize: origBlob.size,
       compressedSize: displayBlob.size,
       compressionRatio: ratio,
@@ -1577,6 +1681,8 @@ export async function compressImagePipeline(
       displayBlob,
       thumbBlob,
       origBlob,
+      colorTags,
+      dHash,
     };
   } finally {
     cleanup();

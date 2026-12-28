@@ -748,7 +748,117 @@ export default function App() {
       .slice(0, 10);
   }, [livePhotos]);
 
-  // High-Resolution Upload + Seamless Compression Pipeline
+  // High-speed Photo/Video Ingestion Helper (reuses colorTags/dHash from thumbnail canvas — zero extra decode!)
+  const processSingleMediaFile = useCallback(
+    async (
+      file: File,
+      cfg: {
+        folderOverride?: string;
+        folderMap?: Record<string, string>;
+        dateTakenMap?: Record<string, number>;
+        profileId: string;
+        preset: CompressionPreset;
+        fastSkipDisplay: boolean;
+      }
+    ): Promise<PhotoItem> => {
+      const isVid = isVideoFile(file);
+      const itemKey = `${file.name.toLowerCase()}|${file.size}`;
+      const nativeTakenMs = cfg.dateTakenMap?.[itemKey];
+      const hasValidNativeTaken =
+        typeof nativeTakenMs === 'number' &&
+        Number.isFinite(nativeTakenMs) &&
+        nativeTakenMs > 631152000000 &&
+        nativeTakenMs <= Date.now() + 2 * 86_400_000;
+
+      const [{ date: parsedDate, source: parsedSource, exif }, comp] = await Promise.all([
+        extractExifAndDate(file),
+        isVid
+          ? processVideoFile(file)
+          : compressImagePipeline(file, cfg.preset, file.name, {
+              fastSkipDisplay: cfg.fastSkipDisplay,
+            }),
+      ]);
+
+      // When Android MediaStore or Windows filesystem reports an exact date and file lacked EXIF, prefer it
+      const useNativeDate =
+        hasValidNativeTaken &&
+        (!exif.hasEmbeddedMetadata || parsedSource === 'file lastModified' || parsedSource === 'file name');
+      const date = useNativeDate ? new Date(nativeTakenMs!) : parsedDate;
+      const source = useNativeDate ? 'MediaStore DATE_TAKEN' : parsedSource;
+
+      const id = nextIdRef.current++;
+      const folder = cfg.folderMap?.[itemKey] || cfg.folderOverride || folderFromFile(file);
+      const origSrc = URL.createObjectURL(comp.origBlob);
+      const src =
+        comp.displayBlob === comp.origBlob ? origSrc : URL.createObjectURL(comp.displayBlob);
+      const thumbSrc = URL.createObjectURL(comp.thumbBlob);
+
+      let colorTags = comp.colorTags;
+      let dHash = comp.dHash;
+      if (!colorTags || colorTags.length === 0) {
+        [colorTags, dHash] = await Promise.all([
+          computeColorTags(thumbSrc, comp.aspectRatio),
+          computeDHash(thumbSrc),
+        ]);
+      }
+
+      const creationTs = date.getTime();
+      const uploadedAt = Date.now();
+      return {
+        id,
+        profileId: cfg.profileId,
+        name: file.name,
+        folder,
+        date: formatIsoDate(date),
+        time: date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+        ts: creationTs,
+        uploadedAt,
+        lastModified: file.lastModified || creationTs,
+        dsrc: source,
+        place: '',
+        fav: false,
+        del: false,
+        backedUp: false,
+        a: Math.max(0.5, Math.min(2.2, comp.aspectRatio)),
+        width: comp.width,
+        height: comp.height,
+        originalSize: comp.originalSize,
+        compressedSize: comp.compressedSize,
+        compressionRatio: comp.compressionRatio,
+        compressionMs: comp.compressionMs,
+        compressionPreset: cfg.preset,
+        format: comp.format,
+        compressedFormat: comp.compressedFormat,
+        duration: comp.duration,
+        src,
+        thumbSrc,
+        origSrc,
+        ob: comp.origBlob,
+        blob: comp.displayBlob,
+        thumbBlob: comp.thumbBlob,
+        tags: Array.from(
+          new Set([
+            'upload',
+            ...(isVid ? ['video'] : []),
+            folder.toLowerCase(),
+            MONTHS[date.getMonth()],
+            String(date.getFullYear()),
+            ...colorTags,
+          ])
+        ),
+        dHash: dHash || undefined,
+        exif: {
+          ...exif,
+          hasEmbeddedMetadata: exif.hasEmbeddedMetadata || useNativeDate,
+          dateParserVersion: DATE_PARSER_VERSION,
+          originalLastModified: file.lastModified || creationTs,
+        },
+      };
+    },
+    []
+  );
+
+  // High-Resolution Parallel Upload + Batched Storage Pipeline
   const handleImportFiles = useCallback(
     async (
       files: File[],
@@ -761,6 +871,7 @@ export default function App() {
         preset?: CompressionPreset;
         openImmediately?: boolean;
         silent?: boolean;
+        fastMode?: boolean;
       }
     ) => {
       const targetProfileId = options?.profileId || activeProfileId;
@@ -816,115 +927,70 @@ export default function App() {
 
       if (!options?.silent) {
         setUploadStatus(
-          `Importing ${newFiles.length} ${newFiles.length === 1 ? 'item' : 'items'} (${preset})...`
+          `Importing ${newFiles.length} ${newFiles.length === 1 ? 'item' : 'items'}...`
         );
       }
 
+      const fastSkipDisplay =
+        Boolean(options?.fastMode) || (newFiles.length >= 10 && targetRole === 'gallery');
+      const concurrency = Math.min(
+        newFiles.length,
+        Math.max(2, Math.min(6, navigator.hardwareConcurrency || 4))
+      );
+
       let totalOrig = 0;
       let totalComp = 0;
-      const importedIds: number[] = [];
       const createdItems: PhotoItem[] = [];
+      const pendingFlush: PhotoItem[] = [];
+      let lastFlushAt = performance.now();
+      let cursor = 0;
+      let flushPromise = Promise.resolve();
 
-      for (const file of newFiles) {
-        const isVid = isVideoFile(file);
-        const itemKey = `${file.name.toLowerCase()}|${file.size}`;
-        const nativeTakenMs = options?.dateTakenMap?.[itemKey];
-        const hasValidNativeTaken =
-          typeof nativeTakenMs === 'number' &&
-          Number.isFinite(nativeTakenMs) &&
-          nativeTakenMs > 631152000000 &&
-          nativeTakenMs <= Date.now() + 2 * 86_400_000;
+      const flushBatch = (force = false) => {
+        if (pendingFlush.length === 0) return;
+        if (!force && pendingFlush.length < 16 && performance.now() - lastFlushAt < 350) return;
+        const batch = pendingFlush.splice(0, pendingFlush.length);
+        lastFlushAt = performance.now();
+        flushPromise = flushPromise.then(async () => {
+          await putPhotosToDb(batch);
+          setPhotos((prev) => [...batch, ...prev].sort(newestSort));
+          if (!options?.silent && newFiles.length > 4) {
+            setUploadStatus(`Importing ${createdItems.length}/${newFiles.length}…`);
+          }
+        });
+      };
 
-        const [{ date: parsedDate, source: parsedSource, exif }, comp] = await Promise.all([
-          extractExifAndDate(file),
-          isVid
-            ? processVideoFile(file)
-            : compressImagePipeline(file, preset, file.name),
-        ]);
+      const runWorker = async () => {
+        while (true) {
+          const idx = cursor++;
+          if (idx >= newFiles.length) return;
+          const file = newFiles[idx];
+          try {
+            const newPhoto = await processSingleMediaFile(file, {
+              folderOverride: options?.folderOverride,
+              folderMap: options?.folderMap,
+              dateTakenMap: options?.dateTakenMap,
+              profileId: targetProfileId,
+              preset,
+              fastSkipDisplay,
+            });
+            totalOrig += newPhoto.originalSize;
+            totalComp += newPhoto.compressedSize;
+            createdItems.push(newPhoto);
+            pendingFlush.push(newPhoto);
+            flushBatch(false);
+          } catch {
+            // skip unreadable item
+          }
+        }
+      };
 
-        // When Android MediaStore reports an exact DATE_TAKEN and file lacked EXIF, prefer DATE_TAKEN
-        const useNativeDate =
-          hasValidNativeTaken &&
-          (!exif.hasEmbeddedMetadata || parsedSource === 'file lastModified' || parsedSource === 'file name');
-        const date = useNativeDate ? new Date(nativeTakenMs!) : parsedDate;
-        const source = useNativeDate ? 'MediaStore DATE_TAKEN' : parsedSource;
+      await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+      flushBatch(true);
+      await flushPromise;
 
-        const id = nextIdRef.current++;
-        importedIds.push(id);
-        totalOrig += comp.originalSize;
-        totalComp += comp.compressedSize;
-
-        const folder =
-          options?.folderMap?.[itemKey] || options?.folderOverride || folderFromFile(file);
-        const origSrc = URL.createObjectURL(comp.origBlob);
-        const src = URL.createObjectURL(comp.displayBlob);
-        const thumbSrc = URL.createObjectURL(comp.thumbBlob);
-        const [colorTags, dHash] = await Promise.all([
-          computeColorTags(thumbSrc, comp.aspectRatio),
-          computeDHash(thumbSrc),
-        ]);
-
-        const creationTs = date.getTime();
-        const uploadedAt = Date.now();
-        const newPhoto: PhotoItem = {
-          id,
-          profileId: targetProfileId,
-          name: file.name,
-          folder,
-          date: formatIsoDate(date),
-          time: date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
-          ts: creationTs,
-          uploadedAt,
-          lastModified: file.lastModified || creationTs,
-          dsrc: source,
-          place: '',
-          fav: false,
-          del: false,
-          backedUp: false,
-          a: Math.max(0.5, Math.min(2.2, comp.aspectRatio)),
-          width: comp.width,
-          height: comp.height,
-          originalSize: comp.originalSize,
-          compressedSize: comp.compressedSize,
-          compressionRatio: comp.compressionRatio,
-          compressionMs: comp.compressionMs,
-          compressionPreset: preset,
-          format: comp.format,
-          compressedFormat: comp.compressedFormat,
-          duration: comp.duration,
-          src,
-          thumbSrc,
-          origSrc,
-          ob: comp.origBlob,
-          blob: comp.displayBlob,
-          thumbBlob: comp.thumbBlob,
-          tags: Array.from(
-            new Set([
-              'upload',
-              ...(isVid ? ['video'] : []),
-              folder.toLowerCase(),
-              MONTHS[date.getMonth()],
-              String(date.getFullYear()),
-              ...colorTags,
-            ])
-          ),
-          dHash: dHash || undefined,
-          exif: {
-            ...exif,
-            hasEmbeddedMetadata: exif.hasEmbeddedMetadata || useNativeDate,
-            dateParserVersion: DATE_PARSER_VERSION,
-            originalLastModified: file.lastModified || creationTs,
-          },
-        };
-
-        createdItems.push(newPhoto);
-        // Commit each item immediately to IndexedDB so uploads survive instant refresh
-        await putPhotosToDb([newPhoto]);
-        setPhotos((prev) => [newPhoto, ...prev].sort(newestSort));
-      }
-
-      if (importedIds.length > 0 && targetRole !== 'gallery') {
-        const firstId = importedIds[0];
+      if (createdItems.length > 0 && targetRole !== 'gallery') {
+        const firstId = createdItems[0].id;
         setProfiles((prev) =>
           prev.map((prof) =>
             prof.id === targetProfileId
@@ -951,77 +1017,130 @@ export default function App() {
       const skipNote = skippedCount > 0 ? ` · skipped ${skippedCount} already saved` : '';
       if (!options?.silent) {
         setUploadStatus(
-          `Saved ${newFiles.length} ${newFiles.length === 1 ? 'item' : 'items'} · ${formatBytes(totalOrig)} → ${formatBytes(totalComp)}${pct > 0 ? ` (${pct}% saved)` : ''}${skipNote}`
+          `Saved ${createdItems.length} ${createdItems.length === 1 ? 'item' : 'items'} · ${formatBytes(totalOrig)} → ${formatBytes(totalComp)}${pct > 0 ? ` (${pct}% saved)` : ''}${skipNote}`
         );
         window.setTimeout(() => setUploadStatus(null), 4200);
       }
       return { added: createdItems.length, skipped: skippedCount };
     },
-    [activeProfileId, newestSort, profiles]
+    [activeProfileId, newestSort, processSingleMediaFile, profiles]
   );
 
-  // THANE OF JUSTICE & PC Upload All batch sync (handles Electron Windows PC, Android MediaStore, and Web File objects)
+  // Ultra-fast Parallel Batch Sync for Upload All & THANE OF JUSTICE (Windows PC Electron, Android MediaStore, Web)
   const handleThaneSyncItems = useCallback(
     async (
       items: ThaneDiscoveredItem[],
       onProgress: (done: number, total: number, currentName: string) => void,
       shouldCancel?: () => boolean
     ): Promise<ThaneSyncSummary> => {
+      // Build dedupe Set ONCE instead of rebuilding per file (eliminates O(N^2) overhead)
       const existingNameSize = new Set(
         photosRef.current
           .filter((p) => !p.del && (p.originalSize || 0) > 0)
           .map((p) => `${p.name.toLowerCase()}|${p.originalSize}`)
       );
 
-      let added = 0;
-      let skipped = 0;
-      let failed = 0;
       const albumSet = new Set<string>();
-      const total = items.length;
+      const queue: ThaneDiscoveredItem[] = [];
+      let skipped = 0;
 
-      for (let i = 0; i < total; i++) {
-        if (shouldCancel?.()) break;
-        const entry = items[i];
+      for (const entry of items) {
         albumSet.add(entry.folder);
         if (entry.size > 0 && existingNameSize.has(entry.key)) {
           skipped++;
-          onProgress(i + 1, total, entry.name);
           continue;
         }
-        onProgress(i, total, entry.name);
-        try {
-          let file: File | null = entry.file || null;
-          if (!file && entry.desktop) {
-            file = await materializeThaneDesktopFile(entry.desktop);
-          } else if (!file && entry.native) {
-            file = await materializeThaneNativeFile(entry.native);
-          }
-          if (!file) {
-            failed++;
-            onProgress(i + 1, total, entry.name);
-            continue;
-          }
-          const k = `${file.name.toLowerCase()}|${file.size}`;
-          const res = await handleImportFiles([file], {
-            folderMap: { [k]: entry.folder },
-            dateTakenMap: entry.dateTakenMs ? { [k]: entry.dateTakenMs } : undefined,
-            profileId: activeProfileId,
-            target: 'gallery',
-            preset: activeProfile?.compressionPreset || 'balanced',
-            silent: true,
-          });
-          if (file.size > 0) existingNameSize.add(k);
-          if (res.added > 0) added += res.added;
-          else skipped += Math.max(1, res.skipped);
-        } catch {
-          failed++;
-        }
-        onProgress(i + 1, total, entry.name);
+        if (entry.size > 0) existingNameSize.add(entry.key);
+        queue.push(entry);
       }
+
+      const total = items.length;
+      if (queue.length === 0) {
+        onProgress(total, total, '');
+        return { added: 0, skipped, failed: 0, albums: Array.from(albumSet).sort() };
+      }
+
+      let added = 0;
+      let failed = 0;
+      let done = skipped;
+      let cursor = 0;
+      let lastProgressAt = 0;
+      let lastFlushAt = performance.now();
+      const pendingFlush: PhotoItem[] = [];
+      let flushPromise = Promise.resolve();
+      const preset = activeProfile?.compressionPreset || 'balanced';
+
+      const reportProgress = (name: string, force = false) => {
+        const now = performance.now();
+        if (!force && now - lastProgressAt < 90 && done < total) return;
+        lastProgressAt = now;
+        onProgress(done, total, name);
+      };
+
+      const flushBatch = (force = false) => {
+        if (pendingFlush.length === 0) return;
+        if (!force && pendingFlush.length < 16 && performance.now() - lastFlushAt < 350) return;
+        const batch = pendingFlush.splice(0, pendingFlush.length);
+        lastFlushAt = performance.now();
+        flushPromise = flushPromise.then(async () => {
+          await putPhotosToDb(batch);
+          setPhotos((prev) => [...batch, ...prev].sort(newestSort));
+        });
+      };
+
+      // Parallel worker pool: overlaps disk/IPC reads, EXIF parsing, and thumbnail encoding
+      const isAndroid = getThanePlatformMode() === 'android-native';
+      const concurrency = Math.min(
+        queue.length,
+        isAndroid ? 4 : Math.max(4, Math.min(6, navigator.hardwareConcurrency || 6))
+      );
+
+      reportProgress(queue[0].name, true);
+
+      const runWorker = async () => {
+        while (true) {
+          if (shouldCancel?.()) return;
+          const idx = cursor++;
+          if (idx >= queue.length) return;
+          const entry = queue[idx];
+          try {
+            let file: File | null = entry.file || null;
+            if (!file && entry.desktop) {
+              file = await materializeThaneDesktopFile(entry.desktop);
+            } else if (!file && entry.native) {
+              file = await materializeThaneNativeFile(entry.native);
+            }
+            if (!file) {
+              failed++;
+            } else {
+              const k = `${file.name.toLowerCase()}|${file.size}`;
+              const photo = await processSingleMediaFile(file, {
+                folderMap: { [k]: entry.folder },
+                dateTakenMap: entry.dateTakenMs ? { [k]: entry.dateTakenMs } : undefined,
+                profileId: activeProfileId,
+                preset,
+                fastSkipDisplay: true,
+              });
+              pendingFlush.push(photo);
+              added++;
+              flushBatch(false);
+            }
+          } catch {
+            failed++;
+          }
+          done++;
+          reportProgress(entry.name, false);
+        }
+      };
+
+      await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+      flushBatch(true);
+      await flushPromise;
+      reportProgress('', true);
 
       if (added > 0) {
         setUploadStatus(
-          `Uploaded ${added} new ${added === 1 ? 'item' : 'items'}${skipped > 0 ? ` · ${skipped} already saved` : ''}`
+          `Uploaded ${added} new ${added === 1 ? 'photo' : 'photos'}${skipped > 0 ? ` · ${skipped} already saved` : ''}`
         );
         window.setTimeout(() => setUploadStatus(null), 4200);
       }
@@ -1033,7 +1152,7 @@ export default function App() {
         albums: Array.from(albumSet).sort(),
       };
     },
-    [activeProfile?.compressionPreset, activeProfileId, handleImportFiles]
+    [activeProfile?.compressionPreset, activeProfileId, newestSort, processSingleMediaFile]
   );
 
   // One-click Upload All for Windows 11 PC App (zero prompts) & PC Browsers (remembers folder) — photos only, ignores videos

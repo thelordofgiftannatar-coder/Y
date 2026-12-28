@@ -472,9 +472,7 @@ export async function materializeThaneDesktopFile(item: ThaneDesktopMediaItem): 
     (t) => typeof t === 'number' && t > floor && t <= ceiling
   );
   const bestLm = cands.length ? Math.min(...cands) : item.mtimeMs || Date.now();
-  const safeBytes = new Uint8Array(res.bytes.byteLength);
-  safeBytes.set(res.bytes);
-  return new File([safeBytes], res.name || item.name, {
+  return new File([res.bytes as BlobPart], res.name || item.name, {
     type: res.mimeType || item.mimeType || (item.isVideo ? 'video/mp4' : 'image/jpeg'),
     lastModified: bestLm,
   });

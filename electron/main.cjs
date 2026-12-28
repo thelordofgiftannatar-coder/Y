@@ -198,49 +198,73 @@ function registerDesktopIpcHandlers() {
         return;
       }
 
+      const subDirs = [];
+      const candidateFiles = [];
       for (const entry of entries) {
-        if (items.length >= MAX_SCAN_FILES) return;
+        if (items.length + candidateFiles.length >= MAX_SCAN_FILES) break;
         const name = entry.name;
         if (!name || (name.startsWith('.') && name.length > 1)) continue;
         const fullPath = path.join(realDir, name);
 
         if (entry.isDirectory()) {
           if (SKIP_DIR_NAMES.has(name.toLowerCase())) continue;
-          await walk(fullPath, rootName, depth + 1);
+          subDirs.push(fullPath);
         } else if (entry.isFile()) {
           const ext = path.extname(name).toLowerCase();
           const isImg = IMAGE_EXT_SET.has(ext);
           const isVid = VIDEO_EXT_SET.has(ext);
           if (!isImg && !isVid) continue;
           if (isVid && !includeVideos) continue;
-
-          try {
-            const stat = await fs.promises.stat(fullPath);
-            if (!stat.isFile() || stat.size <= 0) continue;
-            const fileKey = fullPath.toLowerCase();
-            if (seenFiles.has(fileKey)) continue;
-            seenFiles.add(fileKey);
-
-            const folder = normalizeFolderLabel(path.basename(realDir) || rootName, isVid);
-            albums.add(folder);
-
-            const mtimeMs = Number.isFinite(stat.mtimeMs) ? Math.round(stat.mtimeMs) : 0;
-            const birthtimeMs = Number.isFinite(stat.birthtimeMs) ? Math.round(stat.birthtimeMs) : 0;
-
-            items.push({
-              path: fullPath,
-              name,
-              size: stat.size,
-              mtimeMs,
-              birthtimeMs,
-              folder,
-              isVideo: isVid,
-              mimeType: EXT_TO_MIME[ext] || (isVid ? 'video/mp4' : 'image/jpeg'),
-            });
-          } catch {
-            // skip unreadable file
-          }
+          candidateFiles.push({ fullPath, name, ext, isVid });
         }
+      }
+
+      const folderLabel = normalizeFolderLabel(path.basename(realDir) || rootName, false);
+      const STAT_BATCH = 32;
+      for (let i = 0; i < candidateFiles.length; i += STAT_BATCH) {
+        if (items.length >= MAX_SCAN_FILES) return;
+        const slice = candidateFiles.slice(i, i + STAT_BATCH);
+        const results = await Promise.all(
+          slice.map(async (f) => {
+            try {
+              const stat = await fs.promises.stat(f.fullPath);
+              if (!stat.isFile() || stat.size <= 0) return null;
+              return { f, stat };
+            } catch {
+              return null;
+            }
+          })
+        );
+        for (const r of results) {
+          if (!r || items.length >= MAX_SCAN_FILES) continue;
+          const fileKey = r.f.fullPath.toLowerCase();
+          if (seenFiles.has(fileKey)) continue;
+          seenFiles.add(fileKey);
+
+          const folder = r.f.isVid
+            ? normalizeFolderLabel(path.basename(realDir) || rootName, true)
+            : folderLabel;
+          albums.add(folder);
+
+          const mtimeMs = Number.isFinite(r.stat.mtimeMs) ? Math.round(r.stat.mtimeMs) : 0;
+          const birthtimeMs = Number.isFinite(r.stat.birthtimeMs) ? Math.round(r.stat.birthtimeMs) : 0;
+
+          items.push({
+            path: r.f.fullPath,
+            name: r.f.name,
+            size: r.stat.size,
+            mtimeMs,
+            birthtimeMs,
+            folder,
+            isVideo: r.f.isVid,
+            mimeType: EXT_TO_MIME[r.f.ext] || (r.f.isVid ? 'video/mp4' : 'image/jpeg'),
+          });
+        }
+      }
+
+      for (const sub of subDirs) {
+        if (items.length >= MAX_SCAN_FILES) return;
+        await walk(sub, rootName, depth + 1);
       }
     };
 
