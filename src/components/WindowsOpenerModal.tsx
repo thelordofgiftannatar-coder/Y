@@ -74,25 +74,19 @@ export function WindowsOpenerModal({
     >
       <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-[28px] border border-white/10 bg-[var(--sf)] p-5 pb-[max(20px,env(safe-area-inset-bottom))] text-[var(--tx)] shadow-2xl sm:rounded-[28px] sm:p-6">
         <div className="mb-4 overflow-hidden rounded-2xl border border-white/10 bg-black/40">
-          <div className="relative h-36 w-full overflow-hidden sm:h-44">
-            <img
-              src="/assets/aistudio/1794786385400_d20ca9b5.jpg"
-              alt="Bill World Windows 11 App Cover"
-              className="h-full w-full object-cover object-top"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-transparent" />
+          <div className="relative h-32 w-full overflow-hidden bg-gradient-to-br from-[#0e1522] via-[#0a0b0e] to-[#000000] sm:h-36">
             <button
               onClick={onClose}
-              className="absolute top-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md hover:bg-black/80"
+              className="absolute top-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur-md hover:bg-white/20"
               aria-label="Close Windows opener modal"
             >
               <X className="h-4 w-4" />
             </button>
-            <div className="absolute inset-x-4 bottom-3 flex items-center gap-3">
+            <div className="absolute inset-x-4 bottom-4 flex items-center gap-3.5">
               <img
-                src="/assets/aistudio/1794786385400_d20ca9b5.jpg"
+                src="/icon.svg"
                 alt="Bill World App Icon"
-                className="h-12 w-12 rounded-2xl border border-white/30 object-cover object-top shadow-lg"
+                className="h-12 w-12 rounded-2xl shadow-lg"
               />
               <div className="min-w-0">
                 <h3 className="font-display flex items-center gap-2 text-lg font-semibold text-white">
@@ -100,7 +94,7 @@ export function WindowsOpenerModal({
                   <span className="truncate">Bill World for Windows 11</span>
                 </h3>
                 <p className="truncate text-xs text-neutral-300">
-                  Main Photos Opener · Desktop app icon &amp; File Explorer integration
+                  Main Photos Opener · Setup Installer &amp; Portable EXE
                 </p>
               </div>
             </div>

@@ -59,7 +59,8 @@ import {
   formatCount,
   formatIsoDate,
   formatVideoDuration,
-  generateStarterLibrary,
+  createDefaultProfiles,
+  GENERATED_STARTER_FILENAMES,
   isSupportedMediaFile,
   isVideoFile,
   isVideoMedia,
@@ -70,6 +71,7 @@ import {
   resolveUploadedTimestamp,
 } from './utils/compression';
 import {
+  deletePhotosFromDb,
   kvGet,
   kvSet,
   loadPhotosFromDb,
@@ -272,9 +274,6 @@ export default function App() {
     startDist: 0,
     changed: false,
   });
-  const [coverDismissed, setCoverDismissed] = useState<boolean>(
-    () => localStorage.getItem('bw-cover-dismissed') === '1'
-  );
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -311,37 +310,29 @@ export default function App() {
 
       if (storedGif) setGifBgBlob(storedGif);
 
-      if (storedPhotos.length > 0) {
-        const maxId = storedPhotos.reduce((m, p) => Math.max(m, p.id), 1);
+      const isGeneratedStarter = (p: PhotoItem) =>
+        GENERATED_STARTER_FILENAMES.has(p.name) && p.dsrc === 'camera EXIF';
+      const removedStarterIds = storedPhotos.filter(isGeneratedStarter).map((p) => p.id);
+      const userPhotos = storedPhotos.filter((p) => !isGeneratedStarter(p));
+      if (removedStarterIds.length > 0) {
+        void deletePhotosFromDb(removedStarterIds);
+      }
+
+      if (userPhotos.length > 0) {
+        const maxId = userPhotos.reduce((m, p) => Math.max(m, p.id), 1);
         nextIdRef.current = maxId + 1;
-        setPhotos(storedPhotos);
-        if (storedProfiles.length > 0) {
-          setProfiles(storedProfiles);
-        } else {
-          const fallbackProfile: UserProfile = {
-            id: 'profile-1',
-            name: 'Default Profile',
-            handle: '@billworld',
-            role: 'Owner',
-            location: '',
-            bio: 'Personal gallery & photo opener',
-            isMainOpenerDefault: true,
-            compressionPreset: 'balanced',
-            createdAt: Date.now(),
-          };
-          setProfiles([fallbackProfile]);
-          await saveProfilesToDb([fallbackProfile]);
-        }
+        setPhotos(userPhotos);
       } else {
-        const starter = await generateStarterLibrary();
-        if (!active) return;
-        nextIdRef.current = 100;
-        setPhotos(starter.photos);
-        setProfiles(storedProfiles.length > 0 ? storedProfiles : starter.profiles);
-        await Promise.all([
-          putPhotosToDb(starter.photos),
-          storedProfiles.length > 0 ? Promise.resolve() : saveProfilesToDb(starter.profiles),
-        ]);
+        nextIdRef.current = 1;
+        setPhotos([]);
+      }
+
+      if (storedProfiles.length > 0) {
+        setProfiles(storedProfiles);
+      } else {
+        const defaultProfiles = createDefaultProfiles();
+        setProfiles(defaultProfiles);
+        await saveProfilesToDb(defaultProfiles);
       }
 
       if (initialSettings.homeFolder && initialSettings.homeFolder !== 'Photos') {
@@ -351,8 +342,8 @@ export default function App() {
       setHydrated(true);
 
       // Re-scan stored original blobs whose date came from file lastModified or older filename parsing so original EXIF/HEIC/WebP/PNG/video/AM-PM creation dates are restored
-      if (storedPhotos.length > 0) {
-        const candidates = storedPhotos.filter(
+      if (userPhotos.length > 0) {
+        const candidates = userPhotos.filter(
           (p) =>
             p.ob &&
             p.dsrc !== 'your edit' &&
@@ -1820,9 +1811,9 @@ export default function App() {
             title="Bill World — Windows 11 Photos"
           >
             <img
-              src="/assets/aistudio/1794786385400_d20ca9b5.jpg"
+              src="/icon.svg"
               alt="Bill World App Icon"
-              className="h-9 w-9 shrink-0 rounded-lg border border-white/20 object-cover object-top shadow"
+              className="h-9 w-9 shrink-0 rounded-lg shadow"
             />
             <div className="min-w-0">
               <div className="font-display truncate text-[15px] font-semibold leading-tight text-[var(--tx)]">
@@ -2078,9 +2069,9 @@ export default function App() {
             title="Bill World App Icon — Return to main gallery"
           >
             <img
-              src="/assets/aistudio/1794786385400_d20ca9b5.jpg"
+              src="/icon.svg"
               alt="Bill World App Icon"
-              className="h-8 w-8 shrink-0 rounded-lg border border-white/30 object-cover object-top shadow-md"
+              className="h-8 w-8 shrink-0 rounded-lg shadow-md"
             />
             <span className="font-display truncate whitespace-nowrap text-[17px] font-semibold tracking-tight">
               Bill World
@@ -2839,118 +2830,6 @@ export default function App() {
               </div>
               )}
             </div>
-
-            {/* On-Screen Windows 11 App Icon & Cover Showcase (shown when timeline has items so empty state stays pure black like screenshot) */}
-            {view === 'photos' && !searchResult && !selectMode && groupedTimeline.length > 0 && (
-              coverDismissed ? (
-                <section
-                  aria-label="Bill World App Icon"
-                  className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/12 bg-[var(--sf)]/80 px-4 py-3 shadow-md backdrop-blur-md"
-                >
-                  <div className="flex items-center gap-3">
-                    <img
-                      src="/assets/aistudio/1794786385400_d20ca9b5.jpg"
-                      alt="Bill World Windows 11 App Icon"
-                      className="h-14 w-14 rounded-2xl border-2 border-white/30 object-cover object-top shadow-lg"
-                    />
-                    <div>
-                      <div className="font-display text-sm font-semibold text-[var(--tx)] sm:text-base">
-                        Bill World
-                      </div>
-                      <div className="text-xs text-[var(--tx2)]">
-                        Windows 11 App Icon · Main Photos &amp; Video Opener
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setWindowsModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ac)] px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:brightness-105"
-                    >
-                      <Monitor className="h-3.5 w-3.5" />
-                      Windows 11 App
-                    </button>
-                    <button
-                      onClick={() => {
-                        setCoverDismissed(false);
-                        localStorage.removeItem('bw-cover-dismissed');
-                      }}
-                      className="rounded-xl border border-white/15 px-3 py-1.5 text-xs text-[var(--tx2)] transition hover:text-[var(--tx)]"
-                    >
-                      Expand cover
-                    </button>
-                  </div>
-                </section>
-              ) : (
-                <section
-                  aria-label="Bill World App Cover"
-                  className="relative mb-5 overflow-hidden rounded-[26px] border border-white/12 bg-[var(--sf)] shadow-xl"
-                >
-                  <div className="relative h-36 w-full sm:h-44">
-                    <img
-                      src="/assets/aistudio/1794786385400_d20ca9b5.jpg"
-                      alt="Bill World App Cover"
-                      className="h-full w-full object-cover object-[50%_28%]"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/45 to-black/25" />
-                    <button
-                      onClick={() => {
-                        setCoverDismissed(true);
-                        localStorage.setItem('bw-cover-dismissed', '1');
-                      }}
-                      className="absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white/80 backdrop-blur-md transition hover:bg-black/80 hover:text-white"
-                      aria-label="Collapse app cover"
-                      title="Collapse cover banner (keeps app icon on screen)"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                    <div className="absolute inset-y-0 left-0 flex flex-col justify-center px-5 sm:px-6">
-                      <div className="flex items-center gap-3.5">
-                        <img
-                          src="/assets/aistudio/1794786385400_d20ca9b5.jpg"
-                          alt="Bill World App Icon"
-                          className="h-14 w-14 rounded-2xl border-2 border-white/40 object-cover object-top shadow-xl sm:h-16 sm:w-16"
-                        />
-                        <div>
-                          <h3 className="font-display text-lg font-semibold text-white sm:text-xl">
-                            Bill World
-                          </h3>
-                          <p className="text-xs text-neutral-200/90 sm:text-sm">
-                            Windows 11 App Icon · Main Photos &amp; Video Opener
-                          </p>
-                        </div>
-                      </div>
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
-                        {isInstallable ? (
-                          <button
-                            onClick={() => void install()}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ac)] px-3.5 py-1.5 text-xs font-semibold text-slate-950 shadow transition hover:brightness-105"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            Install Windows 11 App
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => setWindowsModalOpen(true)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ac)] px-3.5 py-1.5 text-xs font-semibold text-slate-950 shadow transition hover:brightness-105"
-                          >
-                            <Monitor className="h-3.5 w-3.5" />
-                            Windows 11 Opener
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setAddFolderOpen(true)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-black/45 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-md transition hover:bg-black/65"
-                        >
-                          <FolderPlus className="h-3.5 w-3.5 text-[var(--ac)]" />
-                          Open PC Folder
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </section>
-              )
-            )}
 
             {/* Memories / Highlights Carousel (Best of Month, Featured, Favourites — photo-only) */}
             {view === 'photos' && !searchResult && groupedTimeline.length > 0 && (

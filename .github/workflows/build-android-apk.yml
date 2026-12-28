@@ -147,8 +147,6 @@ jobs:
 
           src = Path("public/pwa-512x512.png")
           if not src.exists():
-              src = Path("public/assets/aistudio/1794786385400_d20ca9b5.jpg")
-          if not src.exists():
               print("No icon source image found; keeping default launcher icon.")
               raise SystemExit(0)
 

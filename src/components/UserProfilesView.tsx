@@ -234,11 +234,7 @@ export function UserProfilesView({
                       className="h-full w-full cursor-pointer object-cover transition duration-300 group-hover:scale-[1.02]"
                     />
                   ) : (
-                    <img
-                      src="/assets/aistudio/1794786385400_d20ca9b5.jpg"
-                      alt="Bill World App Cover"
-                      className="h-full w-full object-cover object-top"
-                    />
+                    <div className="h-full w-full bg-gradient-to-br from-[#16181f] via-[#0b0c10] to-[#000000]" />
                   )}
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
 

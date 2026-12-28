@@ -1,7 +1,7 @@
 # Bill World — Photo & Video Gallery (Windows 11 PC & Android APK)
 
 <p align="center">
-  <img src="public/assets/aistudio/1794786385400_d20ca9b5.jpg" alt="Bill World App Icon & Cover" width="320" />
+  <img src="public/icon.svg" alt="Bill World App Icon" width="128" />
 </p>
 
 **Bill World** is a pure-black photo & video gallery, **Main Photo Opener**, installable **Windows 11 PC Desktop App**, and **Android APK** built with React 19, TypeScript, Tailwind CSS v4, Vite, and Express.

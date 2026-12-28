@@ -1374,17 +1374,26 @@ export async function computeDHash(src: string): Promise<string> {
   return hash.split('1').length - 1 < 6 ? '' : hash;
 }
 
+export const GENERATED_STARTER_FILENAMES = new Set<string>([
+  'glass-pavilion-4k.png',
+  'coastal-horizon-uhd.png',
+  'emerald-pcb-macro.png',
+  'crosswalk-rain-study.png',
+  'alpine-ridge-dawn.png',
+  'botanical-monograph.png',
+]);
+
 export function createDefaultProfiles(): UserProfile[] {
   return [
     {
       id: 'profile-1',
       name: 'Bill Mercer',
       handle: '@billmercer',
-      role: 'Lead Architectural Photographer',
+      role: 'Owner',
       location: 'Seattle, WA',
-      bio: 'Documenting Pacific Northwest brutalism, coastal dusk, and macro electronics in full uncompressed resolution.',
-      avatarPhotoId: 1,
-      coverPhotoId: 2,
+      bio: 'Personal high-resolution photo & video gallery.',
+      avatarPhotoId: null,
+      coverPhotoId: null,
       isMainOpenerDefault: true,
       compressionPreset: 'balanced',
       createdAt: Date.now() - 86400000 * 30,
@@ -1396,8 +1405,8 @@ export function createDefaultProfiles(): UserProfile[] {
       role: 'Editorial Portrait & Film',
       location: 'Lisbon, PT',
       bio: 'High-contrast street light, rain reflections, and medium-format portrait studies.',
-      avatarPhotoId: 3,
-      coverPhotoId: 4,
+      avatarPhotoId: null,
+      coverPhotoId: null,
       isMainOpenerDefault: true,
       compressionPreset: 'lossless',
       createdAt: Date.now() - 86400000 * 14,
@@ -1409,308 +1418,11 @@ export function createDefaultProfiles(): UserProfile[] {
       role: 'Alpine Field Researcher',
       location: 'Nagano, JP',
       bio: 'High-altitude ridge panoramas, botanical macro studies, and compressed field dispatches.',
-      avatarPhotoId: 5,
-      coverPhotoId: 6,
+      avatarPhotoId: null,
+      coverPhotoId: null,
       isMainOpenerDefault: true,
       compressionPreset: 'compact',
       createdAt: Date.now() - 86400000 * 5,
     },
   ];
-}
-
-interface StarterSpec {
-  id: number;
-  profileId: string;
-  name: string;
-  folder: string;
-  place: string;
-  daysAgo: number;
-  w: number;
-  h: number;
-  palette: [string, string, string];
-  tags: string[];
-  desc: string;
-  fav: boolean;
-  motif: 'architecture' | 'sunset' | 'macro' | 'rain' | 'alpine' | 'portrait';
-}
-
-const STARTER_SPECS: StarterSpec[] = [
-  {
-    id: 1,
-    profileId: 'profile-1',
-    name: 'glass-pavilion-4k.png',
-    folder: 'Camera',
-    place: 'Seattle Art Museum',
-    daysAgo: 0,
-    w: 2400,
-    h: 1600,
-    palette: ['#0d1b2a', '#415a77', '#e0a96d'],
-    tags: ['architecture', 'glass', 'dusk', 'blue', 'landscape'],
-    desc: 'Warm golden-hour light slicing across angled structural glass ribs and brushed steel.',
-    fav: true,
-    motif: 'architecture',
-  },
-  {
-    id: 2,
-    profileId: 'profile-1',
-    name: 'coastal-horizon-uhd.png',
-    folder: 'Camera',
-    place: 'Olympic Coast',
-    daysAgo: 1,
-    w: 2560,
-    h: 1440,
-    palette: ['#12263a', '#f26a4b', '#ffd166'],
-    tags: ['sunset', 'ocean', 'horizon', 'orange', 'landscape'],
-    desc: 'Low Pacific tide reflecting amber clouds and distant sea stacks at twilight.',
-    fav: true,
-    motif: 'sunset',
-  },
-  {
-    id: 3,
-    profileId: 'profile-2',
-    name: 'emerald-pcb-macro.png',
-    folder: 'Macro Lab',
-    place: 'Lisbon Studio',
-    daysAgo: 2,
-    w: 1800,
-    h: 2400,
-    palette: ['#0b3b24', '#2ecc71', '#d4af37'],
-    tags: ['macro', 'circuit', 'hardware', 'green', 'portrait'],
-    desc: 'Close-range inspection frame revealing gold-plated traces, solder pads, and optical sensor array.',
-    fav: false,
-    motif: 'macro',
-  },
-  {
-    id: 4,
-    profileId: 'profile-2',
-    name: 'crosswalk-rain-study.png',
-    folder: 'Street',
-    place: 'Alfama, Lisbon',
-    daysAgo: 4,
-    w: 2400,
-    h: 1600,
-    palette: ['#11151c', '#212d40', '#f4d35e'],
-    tags: ['street', 'rain', 'night', 'yellow', 'landscape'],
-    desc: 'Wet asphalt zebra stripes catching neon amber reflections after an evening downpour.',
-    fav: true,
-    motif: 'rain',
-  },
-  {
-    id: 5,
-    profileId: 'profile-3',
-    name: 'alpine-ridge-dawn.png',
-    folder: 'Expedition',
-    place: 'Kamikochi Valley',
-    daysAgo: 8,
-    w: 2400,
-    h: 1800,
-    palette: ['#1b263b', '#778da9', '#f7b267'],
-    tags: ['mountains', 'dawn', 'alpine', 'blue', 'landscape'],
-    desc: 'First crisp alpine sunlight cresting granite ridgelines above the morning valley mist.',
-    fav: true,
-    motif: 'alpine',
-  },
-  {
-    id: 6,
-    profileId: 'profile-3',
-    name: 'botanical-monograph.png',
-    folder: 'Field Notes',
-    place: 'Kyoto Conservatory',
-    daysAgo: 12,
-    w: 1920,
-    h: 2400,
-    palette: ['#14281d', '#588157', '#dad7cd'],
-    tags: ['botanical', 'leaves', 'minimal', 'green', 'portrait'],
-    desc: 'Soft diffused skylight illuminating layered fern fronds with fine surface grain.',
-    fav: false,
-    motif: 'portrait',
-  },
-];
-
-function renderStarterCanvasBlob(spec: StarterSpec): Promise<Blob> {
-  const c = document.createElement('canvas');
-  c.width = spec.w;
-  c.height = spec.h;
-  const ctx = c.getContext('2d')!;
-  const [c0, c1, c2] = spec.palette;
-
-  const grad = ctx.createLinearGradient(0, 0, spec.w, spec.h);
-  grad.addColorStop(0, c0);
-  grad.addColorStop(0.55, c1);
-  grad.addColorStop(1, c2);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, spec.w, spec.h);
-
-  // Add crisp geometric architectural/photographic details for real zoom inspection
-  ctx.save();
-  if (spec.motif === 'architecture') {
-    for (let i = 0; i < 18; i++) {
-      ctx.strokeStyle = `rgba(255,255,255,${0.08 + (i % 4) * 0.04})`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(i * (spec.w / 14), 0);
-      ctx.lineTo(i * (spec.w / 14) - spec.h * 0.35, spec.h);
-      ctx.stroke();
-    }
-    ctx.fillStyle = 'rgba(224, 169, 109, 0.25)';
-    ctx.beginPath();
-    ctx.arc(spec.w * 0.72, spec.h * 0.28, spec.h * 0.24, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (spec.motif === 'sunset') {
-    ctx.fillStyle = 'rgba(255, 209, 102, 0.75)';
-    ctx.beginPath();
-    ctx.arc(spec.w * 0.5, spec.h * 0.56, spec.h * 0.16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(10, 20, 34, 0.78)';
-    ctx.fillRect(0, spec.h * 0.62, spec.w, spec.h * 0.38);
-    for (let y = 0; y < 24; y++) {
-      ctx.fillStyle = `rgba(255, 190, 95, ${0.42 - y * 0.015})`;
-      const w = spec.w * (0.28 - y * 0.008);
-      ctx.fillRect((spec.w - w) / 2, spec.h * 0.63 + y * 18, w, 6);
-    }
-  } else if (spec.motif === 'macro') {
-    ctx.strokeStyle = 'rgba(212, 175, 55, 0.55)';
-    ctx.lineWidth = 6;
-    for (let i = 0; i < 16; i++) {
-      const y = 180 + i * 120;
-      ctx.beginPath();
-      ctx.moveTo(140, y);
-      ctx.lineTo(spec.w * 0.45, y);
-      ctx.lineTo(spec.w * 0.65, y - 60);
-      ctx.lineTo(spec.w - 140, y - 60);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#18181b';
-    ctx.fillRect(spec.w * 0.34, spec.h * 0.32, spec.w * 0.32, spec.h * 0.36);
-    ctx.strokeStyle = '#d4af37';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(spec.w * 0.34, spec.h * 0.32, spec.w * 0.32, spec.h * 0.36);
-  } else if (spec.motif === 'rain') {
-    for (let i = 0; i < 9; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(244, 211, 94, 0.85)' : 'rgba(17, 21, 28, 0.5)';
-      ctx.fillRect(spec.w * 0.1 + i * (spec.w * 0.09), spec.h * 0.55, spec.w * 0.055, spec.h * 0.4);
-    }
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 120; i++) {
-      const rx = (i * 197) % spec.w;
-      const ry = (i * 313) % spec.h;
-      ctx.beginPath();
-      ctx.moveTo(rx, ry);
-      ctx.lineTo(rx - 14, ry + 64);
-      ctx.stroke();
-    }
-  } else if (spec.motif === 'alpine') {
-    const drawPeak = (x0: number, peakX: number, peakY: number, x1: number, fill: string) => {
-      ctx.fillStyle = fill;
-      ctx.beginPath();
-      ctx.moveTo(x0, spec.h);
-      ctx.lineTo(peakX, peakY);
-      ctx.lineTo(x1, spec.h);
-      ctx.closePath();
-      ctx.fill();
-    };
-    drawPeak(-100, spec.w * 0.28, spec.h * 0.36, spec.w * 0.72, 'rgba(27,38,59,0.72)');
-    drawPeak(spec.w * 0.25, spec.w * 0.66, spec.h * 0.28, spec.w + 150, 'rgba(13,27,42,0.86)');
-    drawPeak(-50, spec.w * 0.45, spec.h * 0.48, spec.w * 0.95, 'rgba(15,23,42,0.94)');
-  } else {
-    for (let i = 0; i < 14; i++) {
-      ctx.fillStyle = `rgba(218, 215, 205, ${0.1 + (i % 3) * 0.06})`;
-      ctx.beginPath();
-      ctx.ellipse(
-        spec.w * 0.5 + Math.cos(i * 0.6) * 240,
-        spec.h * 0.5 + Math.sin(i * 0.6) * 320,
-        320,
-        95,
-        i * 0.45,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-    }
-  }
-
-  // Fine high-frequency micro-grid texture so 1:1 pixel zoom shows sharp detail
-  ctx.strokeStyle = 'rgba(255,255,255,0.035)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x < spec.w; x += 64) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, spec.h);
-    ctx.stroke();
-  }
-  for (let y = 0; y < spec.h; y += 64) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(spec.w, y);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  return new Promise((resolve) => {
-    c.toBlob((blob) => resolve(blob || new Blob()), 'image/png');
-  });
-}
-
-export async function generateStarterLibrary(): Promise<{
-  photos: PhotoItem[];
-  profiles: UserProfile[];
-}> {
-  const profiles = createDefaultProfiles();
-  const photos: PhotoItem[] = [];
-
-  for (const spec of STARTER_SPECS) {
-    const origBlob = await renderStarterCanvasBlob(spec);
-    const comp = await compressImagePipeline(origBlob, 'balanced', spec.name);
-    const d = new Date();
-    d.setDate(d.getDate() - spec.daysAgo);
-    d.setHours(9 + (spec.id % 10), (spec.id * 17) % 60, 0, 0);
-
-    const origSrc = URL.createObjectURL(comp.origBlob);
-    const src = URL.createObjectURL(comp.displayBlob);
-    const thumbSrc = URL.createObjectURL(comp.thumbBlob);
-
-    photos.push({
-      id: spec.id,
-      profileId: spec.profileId,
-      name: spec.name,
-      folder: spec.folder,
-      date: formatIsoDate(d),
-      time: d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
-      ts: d.getTime(),
-      dsrc: 'camera EXIF',
-      place: spec.place,
-      desc: spec.desc,
-      fav: spec.fav,
-      del: false,
-      backedUp: spec.id !== 3,
-      a: comp.aspectRatio,
-      width: comp.width,
-      height: comp.height,
-      originalSize: comp.originalSize,
-      compressedSize: comp.compressedSize,
-      compressionRatio: comp.compressionRatio,
-      compressionMs: comp.compressionMs,
-      compressionPreset: 'balanced',
-      format: comp.format,
-      compressedFormat: comp.compressedFormat,
-      src,
-      thumbSrc,
-      origSrc,
-      ob: comp.origBlob,
-      blob: comp.displayBlob,
-      thumbBlob: comp.thumbBlob,
-      tags: [...spec.tags, spec.folder.toLowerCase(), MONTHS[d.getMonth()], String(d.getFullYear())],
-      exif: {
-        make: spec.id % 2 === 0 ? 'Sony' : 'Leica',
-        model: spec.id % 2 === 0 ? 'ILCE-7RM5' : 'Q3 28mm',
-        iso: spec.id === 4 ? 1600 : 100,
-        aperture: spec.id === 3 ? 'f/2.8' : 'f/4.0',
-        shutter: spec.id === 4 ? '1/125s' : '1/500s',
-        focalLength: spec.id === 3 ? '90mm' : '28mm',
-      },
-    });
-  }
-
-  return { photos, profiles };
 }
