@@ -83,6 +83,16 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         shell: pwsh
         run: |
+          $ref = "${{ github.ref }}"
+          if ($ref -like "refs/tags/v*") {
+            $ver = $ref.Substring("refs/tags/v".Length)
+          } else {
+            $ver = "1.0.${{ github.run_number }}"
+          }
+          $pkg = Get-Content "package.json" -Raw | ConvertFrom-Json
+          $pkg.version = $ver
+          $pkg | ConvertTo-Json -Depth 20 | Set-Content "package.json" -Encoding UTF8
+          Write-Host "Building Bill World Windows version $ver"
           npm run build:win
           Get-ChildItem "../release" -File | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}
 

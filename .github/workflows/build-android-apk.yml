@@ -169,16 +169,105 @@ jobs:
               resized.save(target / "ic_launcher_foreground.png")
           PY
 
+      - name: Configure persistent APK signing & auto-versioning
+        env:
+          CUSTOM_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          CUSTOM_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          CUSTOM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          CUSTOM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$CUSTOM_KEYSTORE_B64" ]; then
+            echo "Using custom signing keystore from GitHub Secrets."
+            KEYSTORE_PATH="$RUNNER_TEMP/bill-world-custom.keystore"
+            printf '%s' "$CUSTOM_KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+            KEYSTORE_PASSWORD="${CUSTOM_STORE_PASSWORD}"
+            KEY_ALIAS="${CUSTOM_KEY_ALIAS}"
+            KEY_PASSWORD="${CUSTOM_KEY_PASSWORD:-$CUSTOM_STORE_PASSWORD}"
+          else
+            KEYSTORE_PATH="$PWD/android-signing/bill-world-debug.p12"
+            if [ ! -f "$KEYSTORE_PATH" ]; then
+              echo "Missing persistent keystore at $KEYSTORE_PATH"
+              exit 1
+            fi
+            echo "Using persistent repository signing keystore so future APKs upgrade in place."
+            KEYSTORE_PASSWORD="android"
+            KEY_ALIAS="billworld"
+            KEY_PASSWORD="android"
+          fi
+
+          # Verify the keystore is readable by JDK keytool
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+
+          # Compute strictly increasing versionCode and versionName
+          VERSION_CODE=$((100 + ${GITHUB_RUN_NUMBER:-1}))
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION_NAME="1.0.${GITHUB_RUN_NUMBER:-1}"
+          fi
+
+          echo "BW_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "BW_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "BW_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "BW_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "BW_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "BW_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          gradle_path = Path("android/app/build.gradle")
+          text = gradle_path.read_text(encoding="utf-8")
+
+          version_code = os.environ["BW_VERSION_CODE"]
+          version_name = os.environ["BW_VERSION_NAME"]
+
+          text, n_code = re.subn(r'versionCode\s+\d+', f'versionCode {version_code}', text, count=1)
+          text, n_name = re.subn(r'versionName\s+"[^"]*"', f'versionName "{version_name}"', text, count=1)
+          if n_code == 0 or n_name == 0:
+              raise SystemExit(f"Failed to patch version fields in build.gradle (code={n_code}, name={n_name})")
+
+          signing_override = """
+
+          // Persistent signing config so newer APK builds upgrade in place without uninstalling
+          android {
+              signingConfigs {
+                  debug {
+                      storeFile file(System.getenv("BW_KEYSTORE_PATH"))
+                      storePassword System.getenv("BW_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("BW_KEY_ALIAS")
+                      keyPassword System.getenv("BW_KEY_PASSWORD")
+                  }
+              }
+              buildTypes {
+                  debug {
+                      signingConfig signingConfigs.debug
+                  }
+              }
+          }
+          """
+          if 'BW_KEYSTORE_PATH' not in text:
+              text = text.rstrip() + signing_override
+
+          gradle_path.write_text(text, encoding="utf-8")
+          print(f"Patched android/app/build.gradle -> versionCode={version_code}, versionName={version_name}")
+          PY
+
       - name: Build Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Collect APK artifact
+      - name: Collect & verify APK artifact
         run: |
           mkdir -p release
           cp android/app/build/outputs/apk/debug/app-debug.apk release/Bill-World-Android.apk
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs release/Bill-World-Android.apk
+          fi
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
