@@ -228,9 +228,11 @@ export function ThaneOfJusticeModal({
               <HardDrive className="h-4 w-4 text-[#2d8cff]" />
               {mode === 'android-native'
                 ? 'Android Internal Storage'
-                : mode === 'web-fs-access'
-                  ? 'Desktop / PC Storage Access'
-                  : 'Folder Storage Picker'}
+                : mode === 'electron-desktop'
+                  ? 'Windows 11 PC Gallery'
+                  : mode === 'web-fs-access'
+                    ? 'Desktop / PC Storage Access'
+                    : 'Folder Storage Picker'}
             </span>
             <span
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -256,9 +258,11 @@ export function ThaneOfJusticeModal({
           <p className="mt-2.5 text-xs leading-relaxed text-[var(--tx2)]">
             {mode === 'android-native'
               ? 'Asks Android once for internal storage photo & video permission, then scans DCIM, Camera, Pictures, Screenshots, Downloads, and WhatsApp while keeping each file’s original creation date.'
-              : mode === 'web-fs-access'
-                ? 'Grant read permission once to your Pictures, DCIM, or drive folder. THANE OF JUSTICE remembers the folder so you can sync all nested albums automatically.'
-                : 'Select your Pictures or photo folder to scan every image and video inside. For one-tap full internal storage permission, use the Bill World Android APK or Windows 11 PC app.'}
+              : mode === 'electron-desktop'
+                ? 'Automatically scans Pictures, Camera Roll, Screenshots, Videos, Downloads, Desktop, and OneDrive folders on this PC while keeping every file’s original creation date.'
+                : mode === 'web-fs-access'
+                  ? 'Grant read permission once to your Pictures, DCIM, or drive folder. THANE OF JUSTICE remembers the folder so you can sync all nested albums automatically.'
+                  : 'Select your Pictures or photo folder to scan every image and video inside. For one-tap full internal storage permission, use the Bill World Android APK or Windows 11 PC app.'}
           </p>
 
           {(rootLabel || lastSync) && (
@@ -386,6 +390,11 @@ export function ThaneOfJusticeModal({
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>Scanning storage…</span>
+              </>
+            ) : mode === 'electron-desktop' ? (
+              <>
+                <RefreshCw className="h-4 w-4" />
+                <span>Upload All PC Gallery Now</span>
               </>
             ) : permState === 'granted' && rootLabel ? (
               <>

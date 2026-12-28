@@ -1,5 +1,5 @@
 import { useRef, useState, type InputHTMLAttributes } from 'react';
-import { FolderUp, ImagePlus, Pin, Sparkles, Upload, X } from 'lucide-react';
+import { FolderUp, ImagePlus, Pin, Sparkles, Upload, UploadCloud, X } from 'lucide-react';
 import type { CompressionPreset, UserProfile } from '../types/gallery';
 import { isSupportedMediaFile } from '../utils/compression';
 
@@ -19,6 +19,7 @@ interface ImportModalProps {
       preset: CompressionPreset;
     }
   ) => void;
+  onUploadAll?: () => void;
 }
 
 export function ImportModal({
@@ -29,6 +30,7 @@ export function ImportModal({
   initialPreset = 'balanced',
   onClose,
   onImportFiles,
+  onUploadAll,
 }: ImportModalProps) {
   const [preset, setPreset] = useState<CompressionPreset>(initialPreset);
   const [profileId, setProfileId] = useState<string>(activeProfileId);
@@ -149,6 +151,26 @@ export function ImportModal({
 
         {/* Import Sources */}
         <div className="space-y-2.5">
+          {onUploadAll && (
+            <button
+              onClick={() => {
+                onClose();
+                onUploadAll();
+              }}
+              className="flex w-full items-start gap-3.5 rounded-2xl border border-[#2d8cff]/45 bg-[#2d8cff]/12 p-4 text-left transition hover:bg-[#2d8cff]/20"
+            >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2d8cff] text-white">
+                <UploadCloud className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-sm font-semibold text-white">Upload All from Gallery</div>
+                <div className="mt-0.5 text-xs text-blue-100/80">
+                  Imports every photo &amp; video across your entire PC gallery in one click (skips already saved items).
+                </div>
+              </div>
+            </button>
+          )}
+
           <button
             onClick={() => triggerPick()}
             className="flex w-full items-start gap-3.5 rounded-2xl border border-white/10 bg-[var(--bg)]/45 p-4 text-left transition hover:border-[var(--ac)]/60"

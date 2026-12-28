@@ -7,6 +7,7 @@ import {
   Keyboard,
   Monitor,
   Play,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -18,6 +19,7 @@ interface WindowsOpenerModalProps {
   onOpenLocalFiles: (files: File[]) => void;
   onOpenAddFolder: () => void;
   onStartSlideshow: () => void;
+  onUploadAll?: () => void;
 }
 
 export function WindowsOpenerModal({
@@ -26,6 +28,7 @@ export function WindowsOpenerModal({
   onOpenLocalFiles,
   onOpenAddFolder,
   onStartSlideshow,
+  onUploadAll,
 }: WindowsOpenerModalProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showManualSteps, setShowManualSteps] = useState(false);
@@ -178,6 +181,29 @@ export function WindowsOpenerModal({
         </div>
 
         {/* Quick Windows PC Actions */}
+        {onUploadAll && (
+          <button
+            onClick={() => {
+              onClose();
+              onUploadAll();
+            }}
+            className="mb-3 flex w-full items-center justify-between gap-3 rounded-2xl border border-[#2d8cff]/45 bg-[#2d8cff]/14 px-4 py-3 text-left transition hover:bg-[#2d8cff]/24"
+          >
+            <div className="flex items-center gap-3">
+              <UploadCloud className="h-5 w-5 shrink-0 text-[#7ab8ff]" />
+              <div>
+                <div className="text-xs font-semibold text-white">Upload All Gallery</div>
+                <div className="text-[11px] text-blue-100/80">
+                  Import every photo &amp; video from Pictures, Videos, Downloads &amp; Desktop
+                </div>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-lg bg-[#2d8cff] px-3 py-1.5 text-[11px] font-semibold text-white">
+              Upload All
+            </span>
+          </button>
+        )}
+
         <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <button
             onClick={() => void handleOpenFileFromPc()}

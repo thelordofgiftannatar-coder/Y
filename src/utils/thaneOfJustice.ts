@@ -1,7 +1,7 @@
 import { isSupportedMediaFile, isVideoFile } from './compression';
 import { kvGet, kvSet } from './storage';
 
-export type ThanePlatformMode = 'android-native' | 'web-fs-access' | 'fallback-picker';
+export type ThanePlatformMode = 'android-native' | 'electron-desktop' | 'web-fs-access' | 'fallback-picker';
 export type ThanePermissionState = 'granted' | 'partial' | 'denied' | 'prompt';
 
 export interface ThaneNativeMediaItem {
@@ -20,9 +20,21 @@ export interface ThaneNativeMediaItem {
   isVideo: boolean;
 }
 
+export interface ThaneDesktopMediaItem {
+  path: string;
+  name: string;
+  size: number;
+  mtimeMs: number;
+  birthtimeMs: number;
+  folder: string;
+  isVideo: boolean;
+  mimeType: string;
+}
+
 export interface ThaneDiscoveredItem {
   file?: File;
   native?: ThaneNativeMediaItem;
+  desktop?: ThaneDesktopMediaItem;
   folder: string;
   dateTakenMs?: number;
   key: string;
@@ -71,6 +83,34 @@ const SKIP_DIRS = new Set([
   'android/data',
 ]);
 
+interface BillWorldDesktopBridge {
+  isDesktop?: boolean;
+  scanAllGallery(opts?: { includeVideos?: boolean }): Promise<{
+    items: ThaneDesktopMediaItem[];
+    albums: string[];
+    roots: string[];
+  }>;
+  readMediaFile(filePath: string): Promise<{
+    bytes?: Uint8Array;
+    mimeType?: string;
+    name?: string;
+    mtimeMs?: number;
+    birthtimeMs?: number;
+    skippedTooLarge?: boolean;
+    error?: string;
+  }>;
+}
+
+function getDesktopBridge(): BillWorldDesktopBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { billWorldDesktop?: BillWorldDesktopBridge }).billWorldDesktop;
+  return bridge && bridge.isDesktop && typeof bridge.scanAllGallery === 'function' ? bridge : null;
+}
+
+export function isDesktopPcApp(): boolean {
+  return getDesktopBridge() !== null;
+}
+
 function getNativePlugin(): ThaneCapacitorPlugin | null {
   const cap = (window as unknown as {
     Capacitor?: {
@@ -87,6 +127,7 @@ function getNativePlugin(): ThaneCapacitorPlugin | null {
 export function getThanePlatformMode(): ThanePlatformMode {
   if (typeof window === 'undefined') return 'fallback-picker';
   if (getNativePlugin()) return 'android-native';
+  if (getDesktopBridge()) return 'electron-desktop';
   if (typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function') {
     return 'web-fs-access';
   }
@@ -184,6 +225,14 @@ export async function checkThanePermission(): Promise<{
     }
   }
 
+  if (mode === 'electron-desktop') {
+    return {
+      mode,
+      state: 'granted',
+      rootLabel: 'PC Gallery (Pictures, Videos, Downloads & Desktop)',
+    };
+  }
+
   if (mode === 'web-fs-access') {
     try {
       const handle = await kvGet<FsHandleWithPerm>(DIR_HANDLE_KEY);
@@ -224,7 +273,15 @@ export async function requestThaneAccess(forcePickNewFolder = false): Promise<{
     };
   }
 
-  if (mode === 'web-fs-access') {
+  if (mode === 'electron-desktop' && !forcePickNewFolder) {
+    return {
+      mode,
+      state: 'granted',
+      rootLabel: 'PC Gallery (Pictures, Videos, Downloads & Desktop)',
+    };
+  }
+
+  if (mode === 'web-fs-access' || (mode === 'electron-desktop' && forcePickNewFolder)) {
     if (!forcePickNewFolder) {
       const saved = await kvGet<FsHandleWithPerm>(DIR_HANDLE_KEY);
       if (saved) {
@@ -290,11 +347,11 @@ async function walkDirectory(
       if (SKIP_DIRS.has(lower)) continue;
       const nextRel = relPath ? `${relPath}/${name}` : name;
       if (SKIP_DIRS.has(nextRel.toLowerCase())) continue;
-      if (out.length >= 2500) return;
+      if (out.length >= 50000) return;
       onDiscovered?.(out.length, name);
       await walkDirectory(entry as FileSystemDirectoryHandle, nextRel, includeVideos, out, albums, onDiscovered);
     } else if (entry.kind === 'file') {
-      if (out.length >= 2500) return;
+      if (out.length >= 50000) return;
       try {
         const file = await (entry as FileSystemFileHandle).getFile();
         if (!isSupportedMediaFile(file)) continue;
@@ -329,7 +386,7 @@ export async function scanThaneStorage(options: {
     const plugin = getNativePlugin();
     if (!plugin) return { items: [], albums: [], rootLabel: 'Internal Storage' };
     options.onDiscovered?.(0, 'Scanning MediaStore…');
-    const res = await plugin.scanMedia({ includeVideos: options.includeVideos, limit: 2500 });
+    const res = await plugin.scanMedia({ includeVideos: options.includeVideos, limit: 25000 });
     const albums = new Set<string>();
     const items: ThaneDiscoveredItem[] = [];
     for (const raw of res.items || []) {
@@ -357,6 +414,35 @@ export async function scanThaneStorage(options: {
     };
   }
 
+  if (mode === 'electron-desktop') {
+    const bridge = getDesktopBridge();
+    if (!bridge) return { items: [], albums: [], rootLabel: 'PC Gallery' };
+    options.onDiscovered?.(0, 'PC Gallery');
+    const res = await bridge.scanAllGallery({ includeVideos: options.includeVideos });
+    const floor = 631152000000;
+    const ceiling = Date.now() + 2 * 86_400_000;
+    const items: ThaneDiscoveredItem[] = (res.items || []).map((raw) => {
+      const cands = [raw.birthtimeMs, raw.mtimeMs].filter((t) => t > floor && t <= ceiling);
+      const bestDate = cands.length ? Math.min(...cands) : undefined;
+      return {
+        desktop: raw,
+        folder: raw.folder || (raw.isVideo ? 'Videos' : 'Pictures'),
+        dateTakenMs: bestDate,
+        key: `${raw.name.toLowerCase()}|${raw.size}`,
+        name: raw.name,
+        size: raw.size,
+        isVideo: Boolean(raw.isVideo),
+      };
+    });
+    const rootLabel = res.roots?.length ? res.roots.join(', ') : 'PC Gallery';
+    options.onDiscovered?.(items.length, rootLabel);
+    return {
+      items,
+      albums: (res.albums || []).slice().sort(),
+      rootLabel,
+    };
+  }
+
   if (mode === 'web-fs-access') {
     const handle = await kvGet<FsHandleWithPerm>(DIR_HANDLE_KEY);
     if (!handle) return { items: [], albums: [], rootLabel: '' };
@@ -373,6 +459,25 @@ export async function scanThaneStorage(options: {
   }
 
   return { items: [], albums: [], rootLabel: '' };
+}
+
+export async function materializeThaneDesktopFile(item: ThaneDesktopMediaItem): Promise<File | null> {
+  const bridge = getDesktopBridge();
+  if (!bridge) return null;
+  const res = await bridge.readMediaFile(item.path);
+  if (res.skippedTooLarge || res.error || !res.bytes) return null;
+  const floor = 631152000000;
+  const ceiling = Date.now() + 2 * 86_400_000;
+  const cands = [res.birthtimeMs || item.birthtimeMs, res.mtimeMs || item.mtimeMs].filter(
+    (t) => typeof t === 'number' && t > floor && t <= ceiling
+  );
+  const bestLm = cands.length ? Math.min(...cands) : item.mtimeMs || Date.now();
+  const safeBytes = new Uint8Array(res.bytes.byteLength);
+  safeBytes.set(res.bytes);
+  return new File([safeBytes], res.name || item.name, {
+    type: res.mimeType || item.mimeType || (item.isVideo ? 'video/mp4' : 'image/jpeg'),
+    lastModified: bestLm,
+  });
 }
 
 export async function materializeThaneNativeFile(item: ThaneNativeMediaItem): Promise<File | null> {

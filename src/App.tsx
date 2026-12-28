@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type InputHTMLAttributes } from 'react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
 import {
   Archive,
@@ -13,6 +13,7 @@ import {
   Layers,
   LayoutGrid,
   ListPlus,
+  Loader2,
   Lock,
   Mic,
   Monitor,
@@ -29,6 +30,7 @@ import {
   Trash2,
   Unlock,
   Upload,
+  UploadCloud,
   Users,
   X,
   ZoomIn,
@@ -107,10 +109,14 @@ import {
 } from './components/ThaneOfJusticeModal';
 import {
   checkThanePermission,
+  discoverItemsFromFileList,
   getThaneAutoSync,
   getThaneIncludeVideos,
+  getThanePlatformMode,
   markThaneSynced,
+  materializeThaneDesktopFile,
   materializeThaneNativeFile,
+  requestThaneAccess,
   scanThaneStorage,
   type ThaneDiscoveredItem,
 } from './utils/thaneOfJustice';
@@ -241,6 +247,25 @@ export default function App() {
   const [addFolderOpen, setAddFolderOpen] = useState(false);
   const [windowsModalOpen, setWindowsModalOpen] = useState(false);
   const [thaneOpen, setThaneOpen] = useState(false);
+  const [uploadAllState, setUploadAllState] = useState<{
+    active: boolean;
+    phase: string;
+    done: number;
+    total: number;
+    currentName: string;
+    summary: ThaneSyncSummary | null;
+    error: string | null;
+  }>({
+    active: false,
+    phase: '',
+    done: 0,
+    total: 0,
+    currentName: '',
+    summary: null,
+    error: null,
+  });
+  const uploadAllCancelRef = useRef(false);
+  const uploadAllDirInputRef = useRef<HTMLInputElement | null>(null);
   const [importPresetDefaults, setImportPresetDefaults] = useState<{
     profileId: string;
     target: 'gallery' | 'avatar' | 'cover';
@@ -748,7 +773,7 @@ export default function App() {
       const targetRole = options?.target || 'gallery';
 
       const validFiles = files.filter((f) => isSupportedMediaFile(f));
-      if (!validFiles.length) return;
+      if (!validFiles.length) return { added: 0, skipped: 0 };
 
       // Skip exact files that are already uploaded & saved in the library
       const existingKeys = new Set(
@@ -780,18 +805,22 @@ export default function App() {
       }
 
       if (newFiles.length === 0) {
-        setUploadStatus(
-          skippedCount === 1
-            ? 'Already in your library — no need to re-upload.'
-            : `All ${skippedCount} items are already in your library.`
-        );
-        window.setTimeout(() => setUploadStatus(null), 3200);
-        return;
+        if (!options?.silent) {
+          setUploadStatus(
+            skippedCount === 1
+              ? 'Already in your library — no need to re-upload.'
+              : `All ${skippedCount} items are already in your library.`
+          );
+          window.setTimeout(() => setUploadStatus(null), 3200);
+        }
+        return { added: 0, skipped: skippedCount };
       }
 
-      setUploadStatus(
-        `Importing ${newFiles.length} ${newFiles.length === 1 ? 'item' : 'items'} (${preset})...`
-      );
+      if (!options?.silent) {
+        setUploadStatus(
+          `Importing ${newFiles.length} ${newFiles.length === 1 ? 'item' : 'items'} (${preset})...`
+        );
+      }
 
       let totalOrig = 0;
       let totalComp = 0;
@@ -928,15 +957,17 @@ export default function App() {
         );
         window.setTimeout(() => setUploadStatus(null), 4200);
       }
+      return { added: createdItems.length, skipped: skippedCount };
     },
     [activeProfileId, newestSort, profiles]
   );
 
-  // THANE OF JUSTICE batch sync (handles Android MediaStore native items + Desktop/Web File objects)
+  // THANE OF JUSTICE & PC Upload All batch sync (handles Electron Windows PC, Android MediaStore, and Web File objects)
   const handleThaneSyncItems = useCallback(
     async (
       items: ThaneDiscoveredItem[],
-      onProgress: (done: number, total: number, currentName: string) => void
+      onProgress: (done: number, total: number, currentName: string) => void,
+      shouldCancel?: () => boolean
     ): Promise<ThaneSyncSummary> => {
       const existingNameSize = new Set(
         photosRef.current
@@ -951,6 +982,7 @@ export default function App() {
       const total = items.length;
 
       for (let i = 0; i < total; i++) {
+        if (shouldCancel?.()) break;
         const entry = items[i];
         albumSet.add(entry.folder);
         if (entry.size > 0 && existingNameSize.has(entry.key)) {
@@ -961,7 +993,9 @@ export default function App() {
         onProgress(i, total, entry.name);
         try {
           let file: File | null = entry.file || null;
-          if (!file && entry.native) {
+          if (!file && entry.desktop) {
+            file = await materializeThaneDesktopFile(entry.desktop);
+          } else if (!file && entry.native) {
             file = await materializeThaneNativeFile(entry.native);
           }
           if (!file) {
@@ -970,7 +1004,7 @@ export default function App() {
             continue;
           }
           const k = `${file.name.toLowerCase()}|${file.size}`;
-          await handleImportFiles([file], {
+          const res = await handleImportFiles([file], {
             folderMap: { [k]: entry.folder },
             dateTakenMap: entry.dateTakenMs ? { [k]: entry.dateTakenMs } : undefined,
             profileId: activeProfileId,
@@ -979,7 +1013,8 @@ export default function App() {
             silent: true,
           });
           if (file.size > 0) existingNameSize.add(k);
-          added++;
+          if (res.added > 0) added += res.added;
+          else skipped += Math.max(1, res.skipped);
         } catch {
           failed++;
         }
@@ -988,7 +1023,7 @@ export default function App() {
 
       if (added > 0) {
         setUploadStatus(
-          `THANE OF JUSTICE synced ${added} new ${added === 1 ? 'item' : 'items'}${skipped > 0 ? ` · ${skipped} already saved` : ''}`
+          `Uploaded ${added} new ${added === 1 ? 'item' : 'items'}${skipped > 0 ? ` · ${skipped} already saved` : ''}`
         );
         window.setTimeout(() => setUploadStatus(null), 4200);
       }
@@ -1002,6 +1037,142 @@ export default function App() {
     },
     [activeProfile?.compressionPreset, activeProfileId, handleImportFiles]
   );
+
+  // One-click Upload All for Windows 11 PC App (zero prompts) & PC Browsers (remembers folder)
+  const runUploadAllWithDiscovered = useCallback(
+    async (items: ThaneDiscoveredItem[], albums: string[], rootLabel: string) => {
+      if (!items.length) {
+        setUploadAllState({
+          active: false,
+          phase: '',
+          done: 0,
+          total: 0,
+          currentName: '',
+          summary: { added: 0, skipped: 0, failed: 0, albums },
+          error: null,
+        });
+        return;
+      }
+      setUploadAllState({
+        active: true,
+        phase: `Uploading from ${rootLabel || 'gallery'}…`,
+        done: 0,
+        total: items.length,
+        currentName: '',
+        summary: null,
+        error: null,
+      });
+      const res = await handleThaneSyncItems(
+        items,
+        (done, total, currentName) => {
+          setUploadAllState((prev) => ({
+            ...prev,
+            phase: `Uploading ${done}/${total}`,
+            done,
+            total,
+            currentName,
+          }));
+        },
+        () => uploadAllCancelRef.current
+      );
+      markThaneSynced();
+      setUploadAllState({
+        active: false,
+        phase: uploadAllCancelRef.current ? 'Upload stopped' : 'Complete',
+        done: res.added + res.skipped + res.failed,
+        total: items.length,
+        currentName: '',
+        summary: {
+          ...res,
+          albums: res.albums.length ? res.albums : albums,
+        },
+        error: null,
+      });
+    },
+    [handleThaneSyncItems]
+  );
+
+  const handleUploadAllGallery = useCallback(async () => {
+    if (uploadAllState.active) return;
+    uploadAllCancelRef.current = false;
+
+    const mode = getThanePlatformMode();
+    if (mode === 'fallback-picker') {
+      uploadAllDirInputRef.current?.click();
+      return;
+    }
+
+    setUploadAllState({
+      active: true,
+      phase:
+        mode === 'electron-desktop'
+          ? 'Scanning all PC gallery folders…'
+          : 'Checking gallery access…',
+      done: 0,
+      total: 0,
+      currentName: '',
+      summary: null,
+      error: null,
+    });
+
+    try {
+      const access =
+        mode === 'electron-desktop'
+          ? { mode, state: 'granted' as const, rootLabel: 'PC Gallery', cancelled: false }
+          : await requestThaneAccess(false);
+
+      if (access.cancelled) {
+        setUploadAllState({
+          active: false,
+          phase: '',
+          done: 0,
+          total: 0,
+          currentName: '',
+          summary: null,
+          error: null,
+        });
+        return;
+      }
+
+      if (access.state !== 'granted' && access.state !== 'partial') {
+        setUploadAllState({
+          active: false,
+          phase: '',
+          done: 0,
+          total: 0,
+          currentName: '',
+          summary: null,
+          error: 'Folder access was denied. Allow read access so Upload All can import your gallery.',
+        });
+        return;
+      }
+
+      const discovered = await scanThaneStorage({
+        includeVideos: true,
+        onDiscovered: (count, folder) => {
+          setUploadAllState((prev) => ({
+            ...prev,
+            phase: `Found ${count} items in ${folder}…`,
+          }));
+        },
+      });
+      await runUploadAllWithDiscovered(
+        discovered.items,
+        discovered.albums,
+        discovered.rootLabel || access.rootLabel || 'Gallery'
+      );
+    } catch (err) {
+      setUploadAllState({
+        active: false,
+        phase: '',
+        done: 0,
+        total: 0,
+        currentName: '',
+        summary: null,
+        error: err instanceof Error ? err.message : 'Unable to scan gallery.',
+      });
+    }
+  }, [runUploadAllWithDiscovered, uploadAllState.active]);
 
   // Silent auto-sync on launch when THANE OF JUSTICE auto-sync is enabled and permission is already granted
   const thaneAutoRanRef = useRef(false);
@@ -2105,6 +2276,28 @@ export default function App() {
 
           <div className="mt-3 space-y-1.5 border-t border-white/[0.07] pt-3">
             <button
+              onClick={() => void handleUploadAllGallery()}
+              disabled={uploadAllState.active}
+              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[#1d6fe8] text-[13px] font-semibold text-white ring-1 ring-white/10 transition hover:brightness-110 disabled:opacity-60"
+              title="Upload absolutely every photo & video in your PC gallery"
+            >
+              {uploadAllState.active ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>
+                    {uploadAllState.total > 0
+                      ? `Uploading ${uploadAllState.done}/${uploadAllState.total}`
+                      : 'Scanning…'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <UploadCloud className="h-4 w-4" />
+                  <span>Upload All</span>
+                </>
+              )}
+            </button>
+            <button
               onClick={() => {
                 setImportPresetDefaults({
                   profileId: activeProfileId,
@@ -2114,9 +2307,9 @@ export default function App() {
                 });
                 setImportOpen(true);
               }}
-              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[#2d8cff] text-[13px] font-semibold text-white transition hover:brightness-110"
+              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-white/[0.08] text-[12px] font-medium text-[var(--tx)] transition hover:bg-white/[0.13]"
             >
-              <Upload className="h-4 w-4" />
+              <Upload className="h-3.5 w-3.5" />
               <span>Import media</span>
             </button>
             <button
@@ -2298,6 +2491,24 @@ export default function App() {
             </button>
 
             <button
+              onClick={() => void handleUploadAllGallery()}
+              disabled={uploadAllState.active}
+              className="hidden h-10 items-center gap-1.5 rounded-2xl border border-[#2d8cff]/45 bg-[#2d8cff]/18 px-3.5 text-xs font-semibold text-[#b8dbff] transition hover:bg-[#2d8cff]/28 disabled:opacity-60 sm:inline-flex"
+              title="Upload everything in your gallery in one click"
+            >
+              {uploadAllState.active ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <UploadCloud className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {uploadAllState.active && uploadAllState.total > 0
+                  ? `${uploadAllState.done}/${uploadAllState.total}`
+                  : 'Upload All'}
+              </span>
+            </button>
+
+            <button
               onClick={() => {
                 setImportPresetDefaults({
                   profileId: activeProfileId,
@@ -2337,6 +2548,10 @@ export default function App() {
                       });
                       setImportOpen(true);
                     },
+                  },
+                  {
+                    label: 'Upload all from gallery',
+                    action: () => void handleUploadAllGallery(),
                   },
                   { label: 'Add or open PC folder', action: () => setAddFolderOpen(true) },
                   { label: 'Windows 11 Main Opener', action: () => setWindowsModalOpen(true) },
@@ -3432,7 +3647,19 @@ export default function App() {
                   }
                 />
                 {view === 'photos' && (
-                  <div className="-mt-8 flex justify-center pb-8">
+                  <div className="-mt-8 flex flex-wrap justify-center gap-2.5 pb-8">
+                    <button
+                      onClick={() => void handleUploadAllGallery()}
+                      disabled={uploadAllState.active}
+                      className="inline-flex items-center gap-2 rounded-2xl bg-[#2d8cff] px-5 py-2.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-60"
+                    >
+                      {uploadAllState.active ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <UploadCloud className="h-4 w-4" />
+                      )}
+                      <span>Upload All</span>
+                    </button>
                     <button
                       onClick={() => setThaneOpen(true)}
                       className="inline-flex items-center gap-2 rounded-2xl border border-[#2d8cff]/40 bg-[#2d8cff]/12 px-5 py-2.5 text-xs font-bold tracking-wide text-[#7ab8ff] transition hover:bg-[#2d8cff]/22"
@@ -3783,6 +4010,7 @@ export default function App() {
             folderOverride: opts.folderOverride || importPresetDefaults.folderOverride,
           })
         }
+        onUploadAll={() => void handleUploadAllGallery()}
       />
 
       {/* Add Folder / Open Windows PC Folder Modal */}
@@ -3823,6 +4051,7 @@ export default function App() {
         }
         onOpenAddFolder={() => setAddFolderOpen(true)}
         onStartSlideshow={startSlideshow}
+        onUploadAll={() => void handleUploadAllGallery()}
       />
 
       {/* THANE OF JUSTICE — Automatic Internal Storage Photo & Video Access */}
@@ -3831,6 +4060,133 @@ export default function App() {
         onClose={() => setThaneOpen(false)}
         onSyncItems={handleThaneSyncItems}
       />
+
+      {/* Hidden fallback directory picker for Upload All on browsers without showDirectoryPicker */}
+      <input
+        ref={uploadAllDirInputRef}
+        type="file"
+        {...({ webkitdirectory: '' } as InputHTMLAttributes<HTMLInputElement>)}
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const fl = e.target.files;
+          if (fl && fl.length > 0) {
+            uploadAllCancelRef.current = false;
+            const discovered = discoverItemsFromFileList(fl, true);
+            void runUploadAllWithDiscovered(
+              discovered.items,
+              discovered.albums,
+              discovered.rootLabel
+            );
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {/* Floating Upload All Progress / Summary Card */}
+      {(uploadAllState.active || uploadAllState.summary || uploadAllState.error) && (
+        <div className="fixed right-4 bottom-24 z-[65] w-[min(360px,calc(100vw-32px))] rounded-2xl border border-[#2d8cff]/40 bg-[#0d1016]/95 p-4 text-[var(--tx)] shadow-2xl backdrop-blur-xl md:bottom-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {uploadAllState.active ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#2d8cff]" />
+              ) : uploadAllState.error ? (
+                <X className="h-4 w-4 shrink-0 text-rose-400" />
+              ) : (
+                <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+              )}
+              <div className="min-w-0">
+                <div className="truncate text-xs font-semibold text-white">
+                  {uploadAllState.active
+                    ? uploadAllState.phase || 'Uploading gallery…'
+                    : uploadAllState.error
+                      ? 'Upload All failed'
+                      : uploadAllState.phase || 'Upload All complete'}
+                </div>
+                {uploadAllState.active && uploadAllState.currentName && (
+                  <div className="truncate text-[11px] text-[var(--tx2)]">
+                    {uploadAllState.currentName}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {uploadAllState.active ? (
+              <button
+                onClick={() => {
+                  uploadAllCancelRef.current = true;
+                }}
+                className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-rose-500/25 hover:text-rose-200"
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                onClick={() =>
+                  setUploadAllState({
+                    active: false,
+                    phase: '',
+                    done: 0,
+                    total: 0,
+                    currentName: '',
+                    summary: null,
+                    error: null,
+                  })
+                }
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/10 text-[var(--tx2)] hover:bg-white/20 hover:text-white"
+                aria-label="Dismiss upload summary"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {uploadAllState.active && (
+            <div className="mt-3">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-[#2d8cff] transition-all duration-200"
+                  style={{
+                    width: `${
+                      uploadAllState.total > 0
+                        ? Math.min(100, Math.round((uploadAllState.done / uploadAllState.total) * 100))
+                        : 25
+                    }%`,
+                  }}
+                />
+              </div>
+              {uploadAllState.total > 0 && (
+                <div className="font-mono-num mt-1.5 flex justify-between text-[11px] text-[var(--tx2)]">
+                  <span>
+                    {Math.round((uploadAllState.done / uploadAllState.total) * 100)}%
+                  </span>
+                  <span>
+                    {uploadAllState.done} / {uploadAllState.total}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {uploadAllState.error && !uploadAllState.active && (
+            <p className="mt-2 text-[11px] text-rose-200">{uploadAllState.error}</p>
+          )}
+
+          {uploadAllState.summary && !uploadAllState.active && (
+            <p className="mt-2 text-[11px] text-[var(--tx2)]">
+              Added <strong className="text-white">{uploadAllState.summary.added}</strong> new{' '}
+              {uploadAllState.summary.added === 1 ? 'item' : 'items'}
+              {uploadAllState.summary.skipped > 0
+                ? ` · ${uploadAllState.summary.skipped} already saved`
+                : ''}
+              {uploadAllState.summary.failed > 0
+                ? ` · ${uploadAllState.summary.failed} skipped`
+                : ''}
+              .
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Themes & DIY Builder Modal */}
       <ThemeModal
