@@ -163,9 +163,9 @@ export function ImportModal({
                 <UploadCloud className="h-5 w-5" />
               </div>
               <div>
-                <div className="text-sm font-semibold text-white">Upload All from Gallery</div>
+                <div className="text-sm font-semibold text-white">Upload All Photos from Gallery</div>
                 <div className="mt-0.5 text-xs text-blue-100/80">
-                  Imports every photo &amp; video across your entire PC gallery in one click (skips already saved items).
+                  Imports every photo across your entire PC gallery in one click (ignores videos and skips already saved photos).
                 </div>
               </div>
             </button>

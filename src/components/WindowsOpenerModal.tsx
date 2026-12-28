@@ -192,9 +192,9 @@ export function WindowsOpenerModal({
             <div className="flex items-center gap-3">
               <UploadCloud className="h-5 w-5 shrink-0 text-[#7ab8ff]" />
               <div>
-                <div className="text-xs font-semibold text-white">Upload All Gallery</div>
+                <div className="text-xs font-semibold text-white">Upload All Photos</div>
                 <div className="text-[11px] text-blue-100/80">
-                  Import every photo &amp; video from Pictures, Videos, Downloads &amp; Desktop
+                  Import every photo from Pictures, Downloads &amp; Desktop (ignores videos)
                 </div>
               </div>
             </div>

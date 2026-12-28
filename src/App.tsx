@@ -16,22 +16,18 @@ import {
   Loader2,
   Lock,
   Mic,
-  Monitor,
   MoreVertical,
   Play,
   PlayCircle,
   Plus,
   Search,
+  Settings,
   Share2,
-  ShieldCheck,
   Smartphone,
   Sparkles,
   Star,
   Trash2,
   Unlock,
-  Upload,
-  UploadCloud,
-  Users,
   X,
   ZoomIn,
   ZoomOut,
@@ -107,6 +103,7 @@ import {
   ThaneOfJusticeModal,
   type ThaneSyncSummary,
 } from './components/ThaneOfJusticeModal';
+import { SettingsModal } from './components/SettingsModal';
 import {
   checkThanePermission,
   discoverItemsFromFileList,
@@ -247,6 +244,7 @@ export default function App() {
   const [addFolderOpen, setAddFolderOpen] = useState(false);
   const [windowsModalOpen, setWindowsModalOpen] = useState(false);
   const [thaneOpen, setThaneOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [uploadAllState, setUploadAllState] = useState<{
     active: boolean;
     phase: string;
@@ -1038,10 +1036,11 @@ export default function App() {
     [activeProfile?.compressionPreset, activeProfileId, handleImportFiles]
   );
 
-  // One-click Upload All for Windows 11 PC App (zero prompts) & PC Browsers (remembers folder)
+  // One-click Upload All for Windows 11 PC App (zero prompts) & PC Browsers (remembers folder) — photos only, ignores videos
   const runUploadAllWithDiscovered = useCallback(
     async (items: ThaneDiscoveredItem[], albums: string[], rootLabel: string) => {
-      if (!items.length) {
+      const photoItems = items.filter((item) => !item.isVideo);
+      if (!photoItems.length) {
         setUploadAllState({
           active: false,
           phase: '',
@@ -1055,15 +1054,15 @@ export default function App() {
       }
       setUploadAllState({
         active: true,
-        phase: `Uploading from ${rootLabel || 'gallery'}…`,
+        phase: `Uploading photos from ${rootLabel || 'gallery'}…`,
         done: 0,
-        total: items.length,
+        total: photoItems.length,
         currentName: '',
         summary: null,
         error: null,
       });
       const res = await handleThaneSyncItems(
-        items,
+        photoItems,
         (done, total, currentName) => {
           setUploadAllState((prev) => ({
             ...prev,
@@ -1080,7 +1079,7 @@ export default function App() {
         active: false,
         phase: uploadAllCancelRef.current ? 'Upload stopped' : 'Complete',
         done: res.added + res.skipped + res.failed,
-        total: items.length,
+        total: photoItems.length,
         currentName: '',
         summary: {
           ...res,
@@ -1148,11 +1147,11 @@ export default function App() {
       }
 
       const discovered = await scanThaneStorage({
-        includeVideos: true,
+        includeVideos: false,
         onDiscovered: (count, folder) => {
           setUploadAllState((prev) => ({
             ...prev,
-            phase: `Found ${count} items in ${folder}…`,
+            phase: `Found ${count} photos in ${folder}…`,
           }));
         },
       });
@@ -2054,14 +2053,6 @@ export default function App() {
           ? 'grid-cols-3 sm:grid-cols-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'
           : 'grid-cols-4 sm:grid-cols-5 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8';
 
-  const activeProfileAvatar = useMemo(() => {
-    if (!activeProfile) return null;
-    return (
-      livePhotos.find((p) => p.id === activeProfile.avatarPhotoId) ||
-      livePhotos.find((p) => p.profileId === activeProfile.id)
-    );
-  }, [activeProfile, livePhotos]);
-
   const startVoiceSearch = () => {
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
@@ -2113,22 +2104,15 @@ export default function App() {
               setProfileFilterId(null);
               setSearchResult(null);
             }}
-            className="mb-5 flex items-center gap-3 rounded-lg px-2.5 py-2 text-left transition hover:bg-white/[0.05]"
-            title="Bill World — Windows 11 Photos"
+            className="mb-4 flex w-fit items-center rounded-xl p-1.5 transition hover:bg-white/[0.06]"
+            title="Home"
+            aria-label="Home"
           >
             <img
               src="/pwa-192x192.png"
-              alt="Bill World App Icon"
+              alt="App Icon"
               className="h-9 w-9 shrink-0 rounded-lg bg-black object-cover shadow"
             />
-            <div className="min-w-0">
-              <div className="font-display truncate text-[15px] font-semibold leading-tight text-[var(--tx)]">
-                Bill World
-              </div>
-              <div className="truncate text-[11px] text-[var(--tx2)]">
-                Windows 11 Gallery
-              </div>
-            </div>
           </button>
 
           <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
@@ -2274,69 +2258,26 @@ export default function App() {
             })}
           </nav>
 
-          <div className="mt-3 space-y-1.5 border-t border-white/[0.07] pt-3">
+          <div className="mt-3 border-t border-white/[0.07] pt-3">
             <button
-              onClick={() => void handleUploadAllGallery()}
-              disabled={uploadAllState.active}
-              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[#1d6fe8] text-[13px] font-semibold text-white ring-1 ring-white/10 transition hover:brightness-110 disabled:opacity-60"
-              title="Upload absolutely every photo & video in your PC gallery"
+              onClick={() => setSettingsOpen(true)}
+              className="flex h-10 w-full items-center justify-between rounded-lg px-3 text-[13px] font-medium text-[var(--tx2)] transition hover:bg-white/[0.06] hover:text-[var(--tx)]"
+              title="Settings"
+              aria-label="Open settings"
             >
-              {uploadAllState.active ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>
-                    {uploadAllState.total > 0
-                      ? `Uploading ${uploadAllState.done}/${uploadAllState.total}`
-                      : 'Scanning…'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <UploadCloud className="h-4 w-4" />
-                  <span>Upload All</span>
-                </>
+              <span className="flex items-center gap-3">
+                {uploadAllState.active ? (
+                  <Loader2 className="h-[18px] w-[18px] animate-spin text-[#2d8cff]" />
+                ) : (
+                  <Settings className="h-[18px] w-[18px]" />
+                )}
+                <span>Settings</span>
+              </span>
+              {uploadAllState.active && uploadAllState.total > 0 && (
+                <span className="font-mono-num text-[11px] text-[#7ab8ff]">
+                  {uploadAllState.done}/{uploadAllState.total}
+                </span>
               )}
-            </button>
-            <button
-              onClick={() => {
-                setImportPresetDefaults({
-                  profileId: activeProfileId,
-                  target: 'gallery',
-                  preset: activeProfile?.compressionPreset || 'balanced',
-                  folderOverride: view === 'folder' ? currentFolder : undefined,
-                });
-                setImportOpen(true);
-              }}
-              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-white/[0.08] text-[12px] font-medium text-[var(--tx)] transition hover:bg-white/[0.13]"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Import media</span>
-            </button>
-            <button
-              onClick={() => setAddFolderOpen(true)}
-              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-white/[0.06] text-[12px] font-medium text-[var(--tx)] ring-1 ring-white/[0.08] transition hover:bg-white/[0.1]"
-            >
-              <FolderPlus className="h-3.5 w-3.5 text-[#2d8cff]" />
-              <span>Open PC folder</span>
-            </button>
-            <button
-              onClick={() => setThaneOpen(true)}
-              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[#2d8cff]/12 text-[11px] font-bold tracking-wide text-[#7ab8ff] ring-1 ring-[#2d8cff]/35 transition hover:bg-[#2d8cff]/22"
-              title="THANE OF JUSTICE — Automatic internal storage photo access"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>THANE OF JUSTICE</span>
-            </button>
-            <button
-              onClick={() => setView('profiles')}
-              className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[12px] transition ${
-                view === 'profiles'
-                  ? 'bg-white/[0.08] text-[var(--tx)]'
-                  : 'text-[var(--tx2)] hover:bg-white/[0.04] hover:text-[var(--tx)]'
-              }`}
-            >
-              <Users className="h-4 w-4" />
-              <span>Profiles</span>
             </button>
           </div>
         </aside>
@@ -2384,15 +2325,6 @@ export default function App() {
                 <line x1="3" y1="12" x2="21" y2="12" />
               </svg>
             </button>
-
-            <button
-              onClick={() => setAddFolderOpen(true)}
-              className="hidden h-10 items-center gap-1.5 rounded-2xl border border-white/10 bg-[var(--sf)]/80 px-3 text-xs font-medium text-[var(--tx)] transition hover:border-[var(--ac)]/60 md:inline-flex"
-              title="Create folder or open Windows PC folder"
-            >
-              <FolderPlus className="h-4 w-4 text-[var(--ac)]" />
-              <span>Add folder</span>
-            </button>
           </div>
 
           <button
@@ -2401,127 +2333,29 @@ export default function App() {
               setProfileFilterId(null);
               setSearchResult(null);
             }}
-            className="flex min-w-0 items-center gap-2 text-center md:hidden"
-            title="Bill World App Icon — Return to main gallery"
+            className="flex items-center justify-center rounded-xl p-1 md:hidden"
+            title="Home"
+            aria-label="Home"
           >
             <img
               src="/pwa-192x192.png"
-              alt="Bill World App Icon"
+              alt="App Icon"
               className="h-8 w-8 shrink-0 rounded-lg bg-black object-cover shadow-md"
             />
-            <span className="font-display truncate whitespace-nowrap text-[17px] font-semibold tracking-tight">
-              Bill World
-            </span>
           </button>
 
-          <div className="relative flex shrink-0 items-center gap-1 sm:gap-1.5">
-            {/* Windows 11 Desktop Opener / PWA Install Trigger */}
-            {isInstallable ? (
-              <button
-                onClick={() => void install()}
-                className="hidden h-10 items-center gap-1.5 rounded-2xl border border-[var(--ac)]/45 bg-[var(--acb)] px-3 text-xs font-semibold text-[var(--tx)] transition hover:bg-[var(--ac)] hover:text-slate-950 lg:inline-flex"
-                title="Install Bill World as Windows 11 Main Photos Opener"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Install App</span>
-              </button>
-            ) : (
-              <button
-                onClick={() => setWindowsModalOpen(true)}
-                className="hidden h-10 items-center gap-1.5 rounded-2xl border border-white/10 bg-[var(--sf)]/80 px-3 text-xs font-medium text-[var(--tx)] transition hover:border-[var(--ac)]/60 lg:inline-flex"
-                title="Windows 11 Main Photos Opener & Keyboard Shortcuts"
-              >
-                <Monitor className="h-3.5 w-3.5 text-[var(--ac)]" />
-                <span>{isInstalled ? 'Win11 Opener' : 'Desktop Opener'}</span>
-              </button>
-            )}
-
-            {/* Active Profile Avatar Button -> Opens Profile Photo in Main Photo Opener if enabled */}
-            {activeProfile && (
-              <button
-                onClick={() => {
-                  if (mainOpenerForProfiles && activeProfileAvatar) {
-                    const idx = livePhotos.findIndex((p) => p.id === activeProfileAvatar.id);
-                    if (idx >= 0) {
-                      openInMainOpener(livePhotos, idx);
-                      return;
-                    }
-                  }
-                  setView('profiles');
-                }}
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--ln)]/35 bg-[var(--sf)]/90 p-0.5 transition hover:border-[var(--ac)] sm:h-10 sm:w-auto sm:gap-2 sm:rounded-2xl sm:p-1 sm:pr-3"
-                title={
-                  mainOpenerForProfiles
-                    ? `Open ${activeProfile.name}'s photo in Main Photo Opener`
-                    : 'Open User Profiles'
-                }
-              >
-                {activeProfileAvatar ? (
-                  <img
-                    src={activeProfileAvatar.thumbSrc || activeProfileAvatar.src}
-                    alt={activeProfile.name}
-                    className="h-7 w-7 rounded-full object-cover sm:rounded-xl"
-                  />
-                ) : (
-                  <span className="grid h-7 w-7 place-items-center rounded-full bg-[var(--acb)] text-xs font-bold sm:rounded-xl">
-                    {activeProfile.name.slice(0, 1)}
-                  </span>
-                )}
-                <span className="hidden max-w-[100px] truncate text-xs font-medium sm:inline">
-                  {activeProfile.name.split(' ')[0]}
-                </span>
-              </button>
-            )}
-
+          <div className="relative flex shrink-0 items-center gap-1">
             <button
-              onClick={() => {
-                setImportPresetDefaults({
-                  profileId: activeProfileId,
-                  target: 'gallery',
-                  preset: activeProfile?.compressionPreset || 'balanced',
-                  folderOverride: view === 'folder' ? currentFolder : undefined,
-                });
-                setImportOpen(true);
-              }}
-              className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--sf)] text-[var(--tx)] ring-1 ring-white/10 transition hover:bg-white/15 sm:hidden"
-              aria-label="Import photos and videos"
-              title="Import"
-            >
-              <Plus className="h-5 w-5" />
-            </button>
-
-            <button
-              onClick={() => void handleUploadAllGallery()}
-              disabled={uploadAllState.active}
-              className="hidden h-10 items-center gap-1.5 rounded-2xl border border-[#2d8cff]/45 bg-[#2d8cff]/18 px-3.5 text-xs font-semibold text-[#b8dbff] transition hover:bg-[#2d8cff]/28 disabled:opacity-60 sm:inline-flex"
-              title="Upload everything in your gallery in one click"
+              onClick={() => setSettingsOpen(true)}
+              className="relative flex h-10 w-10 items-center justify-center rounded-full text-[var(--tx)] transition hover:bg-[var(--sf)]"
+              aria-label="Settings"
+              title="Settings"
             >
               {uploadAllState.active ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-5 w-5 animate-spin text-[#2d8cff]" />
               ) : (
-                <UploadCloud className="h-3.5 w-3.5" />
+                <Settings className="h-5 w-5" />
               )}
-              <span>
-                {uploadAllState.active && uploadAllState.total > 0
-                  ? `${uploadAllState.done}/${uploadAllState.total}`
-                  : 'Upload All'}
-              </span>
-            </button>
-
-            <button
-              onClick={() => {
-                setImportPresetDefaults({
-                  profileId: activeProfileId,
-                  target: 'gallery',
-                  preset: activeProfile?.compressionPreset || 'balanced',
-                  folderOverride: view === 'folder' ? currentFolder : undefined,
-                });
-                setImportOpen(true);
-              }}
-              className="hidden h-10 items-center gap-1.5 rounded-2xl bg-[var(--ac)] px-3.5 text-xs font-semibold text-slate-950 shadow-sm transition hover:opacity-90 sm:inline-flex"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              Upload
             </button>
 
             <button
@@ -2550,7 +2384,7 @@ export default function App() {
                     },
                   },
                   {
-                    label: 'Upload all from gallery',
+                    label: 'Upload all photos from gallery',
                     action: () => void handleUploadAllGallery(),
                   },
                   { label: 'Add or open PC folder', action: () => setAddFolderOpen(true) },
@@ -3646,29 +3480,7 @@ export default function App() {
                         }
                   }
                 />
-                {view === 'photos' && (
-                  <div className="-mt-8 flex flex-wrap justify-center gap-2.5 pb-8">
-                    <button
-                      onClick={() => void handleUploadAllGallery()}
-                      disabled={uploadAllState.active}
-                      className="inline-flex items-center gap-2 rounded-2xl bg-[#2d8cff] px-5 py-2.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-60"
-                    >
-                      {uploadAllState.active ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <UploadCloud className="h-4 w-4" />
-                      )}
-                      <span>Upload All</span>
-                    </button>
-                    <button
-                      onClick={() => setThaneOpen(true)}
-                      className="inline-flex items-center gap-2 rounded-2xl border border-[#2d8cff]/40 bg-[#2d8cff]/12 px-5 py-2.5 text-xs font-bold tracking-wide text-[#7ab8ff] transition hover:bg-[#2d8cff]/22"
-                    >
-                      <ShieldCheck className="h-4 w-4 text-[#2d8cff]" />
-                      <span>THANE OF JUSTICE</span>
-                    </button>
-                  </div>
-                )}
+
                 {view === 'videos' && livePhotos.length > 0 && (
                   <div className="-mt-8 flex justify-center pb-8">
                     <button
@@ -4061,6 +3873,38 @@ export default function App() {
         onSyncItems={handleThaneSyncItems}
       />
 
+      {/* Settings Wheel Modal (holds Upload All, Upload, Add folder, THANE OF JUSTICE, Profiles & Tools) */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        uploadAllActive={uploadAllState.active}
+        uploadAllDone={uploadAllState.done}
+        uploadAllTotal={uploadAllState.total}
+        isInstallable={isInstallable}
+        isInstalled={isInstalled}
+        onUploadAll={() => void handleUploadAllGallery()}
+        onOpenImport={() => {
+          setImportPresetDefaults({
+            profileId: activeProfileId,
+            target: 'gallery',
+            preset: activeProfile?.compressionPreset || 'balanced',
+            folderOverride: view === 'folder' ? currentFolder : undefined,
+          });
+          setImportOpen(true);
+        }}
+        onOpenAddFolder={() => setAddFolderOpen(true)}
+        onOpenThane={() => setThaneOpen(true)}
+        onOpenProfiles={() => setView('profiles')}
+        onOpenTheme={() => setThemeOpen(true)}
+        onOpenPhotosView={() => setPhotosViewOpen(true)}
+        onOpenWindowsOpener={() => setWindowsModalOpen(true)}
+        onInstallApp={() => void install()}
+        onOpenStats={() => setPanelTab('stats')}
+        onOpenToolsPanel={() => setPanelTab('tools')}
+        onOpenMap={() => setPanelTab('map')}
+        onFindDuplicates={() => void findDuplicates()}
+      />
+
       {/* Hidden fallback directory picker for Upload All on browsers without showDirectoryPicker */}
       <input
         ref={uploadAllDirInputRef}
@@ -4072,7 +3916,7 @@ export default function App() {
           const fl = e.target.files;
           if (fl && fl.length > 0) {
             uploadAllCancelRef.current = false;
-            const discovered = discoverItemsFromFileList(fl, true);
+            const discovered = discoverItemsFromFileList(fl, false);
             void runUploadAllWithDiscovered(
               discovered.items,
               discovered.albums,
