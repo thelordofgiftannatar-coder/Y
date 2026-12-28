@@ -8,6 +8,7 @@ import {
   Layers,
   MapPin,
   Monitor,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Trash2,
@@ -36,6 +37,7 @@ interface ToolsViewProps {
   onOpenSmartAlbums: () => void;
   onOpenWindowsModal: () => void;
   onOpenProfiles: () => void;
+  onOpenThaneOfJustice: () => void;
 }
 
 function BroomIcon() {
@@ -121,6 +123,7 @@ export function ToolsView({
   onOpenSmartAlbums,
   onOpenWindowsModal,
   onOpenProfiles,
+  onOpenThaneOfJustice,
 }: ToolsViewProps) {
   const [storageQuota, setStorageQuota] = useState<number>(64 * 1024 * 1024 * 1024);
   const [cleanOpen, setCleanOpen] = useState(false);
@@ -467,6 +470,12 @@ export function ToolsView({
               icon: BarChart3,
               detail: savedBytesTotal > 0 ? `${savedPct}% saved` : formatBytes(totalOriginalSize),
               onClick: onOpenStats,
+            },
+            {
+              label: 'THANE OF JUSTICE',
+              icon: ShieldCheck,
+              detail: 'All internal storage',
+              onClick: onOpenThaneOfJustice,
             },
             {
               label: 'Places Map',

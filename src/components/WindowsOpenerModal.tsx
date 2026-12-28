@@ -74,19 +74,26 @@ export function WindowsOpenerModal({
     >
       <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-[28px] border border-white/10 bg-[var(--sf)] p-5 pb-[max(20px,env(safe-area-inset-bottom))] text-[var(--tx)] shadow-2xl sm:rounded-[28px] sm:p-6">
         <div className="mb-4 overflow-hidden rounded-2xl border border-white/10 bg-black/40">
-          <div className="relative h-32 w-full overflow-hidden bg-gradient-to-br from-[#0e1522] via-[#0a0b0e] to-[#000000] sm:h-36">
+          <div className="relative h-32 w-full overflow-hidden bg-black sm:h-36">
+            <img
+              src="/app-cover.png"
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 h-full w-full object-cover object-center opacity-85"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-black/25" />
             <button
               onClick={onClose}
-              className="absolute top-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur-md hover:bg-white/20"
+              className="absolute top-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md hover:bg-black/75"
               aria-label="Close Windows opener modal"
             >
               <X className="h-4 w-4" />
             </button>
             <div className="absolute inset-x-4 bottom-4 flex items-center gap-3.5">
               <img
-                src="/icon.svg"
+                src="/pwa-192x192.png"
                 alt="Bill World App Icon"
-                className="h-12 w-12 rounded-2xl shadow-lg"
+                className="h-12 w-12 rounded-2xl border border-white/15 bg-black object-cover shadow-lg"
               />
               <div className="min-w-0">
                 <h3 className="font-display flex items-center gap-2 text-lg font-semibold text-white">

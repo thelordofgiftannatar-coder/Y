@@ -12,9 +12,10 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
-          'icon.svg',
           'favicon.png',
+          'apple-touch-icon.png',
           'app-icon.ico',
+          'app-cover.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
@@ -25,8 +26,8 @@ export default defineConfig(() => {
           short_name: 'Bill World',
           description:
             'Aves-inspired high-resolution photo opener, slideshow viewer, and Windows 11 desktop gallery with lossless metadata preservation.',
-          theme_color: '#191c18',
-          background_color: '#121410',
+          theme_color: '#000000',
+          background_color: '#000000',
           display: 'standalone',
           display_override: ['window-controls-overlay', 'standalone'],
           start_url: '/',

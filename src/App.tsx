@@ -22,6 +22,7 @@ import {
   Plus,
   Search,
   Share2,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Star,
@@ -100,6 +101,19 @@ import { WindowsOpenerModal } from './components/WindowsOpenerModal';
 import { MemoriesCarousel } from './components/MemoriesCarousel';
 import { ToolsView } from './components/ToolsView';
 import { PaperPlaneEmptyState } from './components/PaperPlaneEmptyState';
+import {
+  ThaneOfJusticeModal,
+  type ThaneSyncSummary,
+} from './components/ThaneOfJusticeModal';
+import {
+  checkThanePermission,
+  getThaneAutoSync,
+  getThaneIncludeVideos,
+  markThaneSynced,
+  materializeThaneNativeFile,
+  scanThaneStorage,
+  type ThaneDiscoveredItem,
+} from './utils/thaneOfJustice';
 import {
   AddToAlbumModal,
   buildPhotoCollageBlob,
@@ -226,6 +240,7 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [addFolderOpen, setAddFolderOpen] = useState(false);
   const [windowsModalOpen, setWindowsModalOpen] = useState(false);
+  const [thaneOpen, setThaneOpen] = useState(false);
   const [importPresetDefaults, setImportPresetDefaults] = useState<{
     profileId: string;
     target: 'gallery' | 'avatar' | 'cover';
@@ -716,10 +731,13 @@ export default function App() {
       files: File[],
       options?: {
         folderOverride?: string;
+        folderMap?: Record<string, string>;
+        dateTakenMap?: Record<string, number>;
         profileId?: string;
         target?: 'gallery' | 'avatar' | 'cover';
         preset?: CompressionPreset;
         openImmediately?: boolean;
+        silent?: boolean;
       }
     ) => {
       const targetProfileId = options?.profileId || activeProfileId;
@@ -782,19 +800,35 @@ export default function App() {
 
       for (const file of newFiles) {
         const isVid = isVideoFile(file);
-        const [{ date, source, exif }, comp] = await Promise.all([
+        const itemKey = `${file.name.toLowerCase()}|${file.size}`;
+        const nativeTakenMs = options?.dateTakenMap?.[itemKey];
+        const hasValidNativeTaken =
+          typeof nativeTakenMs === 'number' &&
+          Number.isFinite(nativeTakenMs) &&
+          nativeTakenMs > 631152000000 &&
+          nativeTakenMs <= Date.now() + 2 * 86_400_000;
+
+        const [{ date: parsedDate, source: parsedSource, exif }, comp] = await Promise.all([
           extractExifAndDate(file),
           isVid
             ? processVideoFile(file)
             : compressImagePipeline(file, preset, file.name),
         ]);
 
+        // When Android MediaStore reports an exact DATE_TAKEN and file lacked EXIF, prefer DATE_TAKEN
+        const useNativeDate =
+          hasValidNativeTaken &&
+          (!exif.hasEmbeddedMetadata || parsedSource === 'file lastModified' || parsedSource === 'file name');
+        const date = useNativeDate ? new Date(nativeTakenMs!) : parsedDate;
+        const source = useNativeDate ? 'MediaStore DATE_TAKEN' : parsedSource;
+
         const id = nextIdRef.current++;
         importedIds.push(id);
         totalOrig += comp.originalSize;
         totalComp += comp.compressedSize;
 
-        const folder = options?.folderOverride || folderFromFile(file);
+        const folder =
+          options?.folderMap?.[itemKey] || options?.folderOverride || folderFromFile(file);
         const origSrc = URL.createObjectURL(comp.origBlob);
         const src = URL.createObjectURL(comp.displayBlob);
         const thumbSrc = URL.createObjectURL(comp.thumbBlob);
@@ -850,6 +884,8 @@ export default function App() {
           dHash: dHash || undefined,
           exif: {
             ...exif,
+            hasEmbeddedMetadata: exif.hasEmbeddedMetadata || useNativeDate,
+            dateParserVersion: DATE_PARSER_VERSION,
             originalLastModified: file.lastModified || creationTs,
           },
         };
@@ -886,13 +922,108 @@ export default function App() {
 
       const pct = totalOrig > 0 ? Math.round((1 - totalComp / totalOrig) * 100) : 0;
       const skipNote = skippedCount > 0 ? ` · skipped ${skippedCount} already saved` : '';
-      setUploadStatus(
-        `Saved ${newFiles.length} ${newFiles.length === 1 ? 'item' : 'items'} · ${formatBytes(totalOrig)} → ${formatBytes(totalComp)}${pct > 0 ? ` (${pct}% saved)` : ''}${skipNote}`
-      );
-      window.setTimeout(() => setUploadStatus(null), 4200);
+      if (!options?.silent) {
+        setUploadStatus(
+          `Saved ${newFiles.length} ${newFiles.length === 1 ? 'item' : 'items'} · ${formatBytes(totalOrig)} → ${formatBytes(totalComp)}${pct > 0 ? ` (${pct}% saved)` : ''}${skipNote}`
+        );
+        window.setTimeout(() => setUploadStatus(null), 4200);
+      }
     },
     [activeProfileId, newestSort, profiles]
   );
+
+  // THANE OF JUSTICE batch sync (handles Android MediaStore native items + Desktop/Web File objects)
+  const handleThaneSyncItems = useCallback(
+    async (
+      items: ThaneDiscoveredItem[],
+      onProgress: (done: number, total: number, currentName: string) => void
+    ): Promise<ThaneSyncSummary> => {
+      const existingNameSize = new Set(
+        photosRef.current
+          .filter((p) => !p.del && (p.originalSize || 0) > 0)
+          .map((p) => `${p.name.toLowerCase()}|${p.originalSize}`)
+      );
+
+      let added = 0;
+      let skipped = 0;
+      let failed = 0;
+      const albumSet = new Set<string>();
+      const total = items.length;
+
+      for (let i = 0; i < total; i++) {
+        const entry = items[i];
+        albumSet.add(entry.folder);
+        if (entry.size > 0 && existingNameSize.has(entry.key)) {
+          skipped++;
+          onProgress(i + 1, total, entry.name);
+          continue;
+        }
+        onProgress(i, total, entry.name);
+        try {
+          let file: File | null = entry.file || null;
+          if (!file && entry.native) {
+            file = await materializeThaneNativeFile(entry.native);
+          }
+          if (!file) {
+            failed++;
+            onProgress(i + 1, total, entry.name);
+            continue;
+          }
+          const k = `${file.name.toLowerCase()}|${file.size}`;
+          await handleImportFiles([file], {
+            folderMap: { [k]: entry.folder },
+            dateTakenMap: entry.dateTakenMs ? { [k]: entry.dateTakenMs } : undefined,
+            profileId: activeProfileId,
+            target: 'gallery',
+            preset: activeProfile?.compressionPreset || 'balanced',
+            silent: true,
+          });
+          if (file.size > 0) existingNameSize.add(k);
+          added++;
+        } catch {
+          failed++;
+        }
+        onProgress(i + 1, total, entry.name);
+      }
+
+      if (added > 0) {
+        setUploadStatus(
+          `THANE OF JUSTICE synced ${added} new ${added === 1 ? 'item' : 'items'}${skipped > 0 ? ` · ${skipped} already saved` : ''}`
+        );
+        window.setTimeout(() => setUploadStatus(null), 4200);
+      }
+
+      return {
+        added,
+        skipped,
+        failed,
+        albums: Array.from(albumSet).sort(),
+      };
+    },
+    [activeProfile?.compressionPreset, activeProfileId, handleImportFiles]
+  );
+
+  // Silent auto-sync on launch when THANE OF JUSTICE auto-sync is enabled and permission is already granted
+  const thaneAutoRanRef = useRef(false);
+  useEffect(() => {
+    if (!hydrated || thaneAutoRanRef.current || !getThaneAutoSync()) return;
+    thaneAutoRanRef.current = true;
+    (async () => {
+      try {
+        const perm = await checkThanePermission();
+        if (perm.state !== 'granted' && perm.state !== 'partial') return;
+        const discovered = await scanThaneStorage({
+          includeVideos: getThaneIncludeVideos(),
+        });
+        if (discovered.items.length > 0) {
+          await handleThaneSyncItems(discovered.items, () => {});
+          markThaneSynced();
+        }
+      } catch {
+        // stay silent on startup auto-sync failure
+      }
+    })();
+  }, [hydrated, handleThaneSyncItems]);
 
   // Windows 11 PWA File Handler launchQueue consumer
   useWindowsFileOpener(
@@ -1815,9 +1946,9 @@ export default function App() {
             title="Bill World — Windows 11 Photos"
           >
             <img
-              src="/icon.svg"
+              src="/pwa-192x192.png"
               alt="Bill World App Icon"
-              className="h-9 w-9 shrink-0 rounded-lg shadow"
+              className="h-9 w-9 shrink-0 rounded-lg bg-black object-cover shadow"
             />
             <div className="min-w-0">
               <div className="font-display truncate text-[15px] font-semibold leading-tight text-[var(--tx)]">
@@ -1996,6 +2127,14 @@ export default function App() {
               <span>Open PC folder</span>
             </button>
             <button
+              onClick={() => setThaneOpen(true)}
+              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[#2d8cff]/12 text-[11px] font-bold tracking-wide text-[#7ab8ff] ring-1 ring-[#2d8cff]/35 transition hover:bg-[#2d8cff]/22"
+              title="THANE OF JUSTICE — Automatic internal storage photo access"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>THANE OF JUSTICE</span>
+            </button>
+            <button
               onClick={() => setView('profiles')}
               className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[12px] transition ${
                 view === 'profiles'
@@ -2073,9 +2212,9 @@ export default function App() {
             title="Bill World App Icon — Return to main gallery"
           >
             <img
-              src="/icon.svg"
+              src="/pwa-192x192.png"
               alt="Bill World App Icon"
-              className="h-8 w-8 shrink-0 rounded-lg shadow-md"
+              className="h-8 w-8 shrink-0 rounded-lg bg-black object-cover shadow-md"
             />
             <span className="font-display truncate whitespace-nowrap text-[17px] font-semibold tracking-tight">
               Bill World
@@ -2393,6 +2532,7 @@ export default function App() {
             onOpenSmartAlbums={() => setPanelTab('tools')}
             onOpenWindowsModal={() => setWindowsModalOpen(true)}
             onOpenProfiles={() => setView('profiles')}
+            onOpenThaneOfJustice={() => setThaneOpen(true)}
           />
         )}
 
@@ -3291,6 +3431,17 @@ export default function App() {
                         }
                   }
                 />
+                {view === 'photos' && (
+                  <div className="-mt-8 flex justify-center pb-8">
+                    <button
+                      onClick={() => setThaneOpen(true)}
+                      className="inline-flex items-center gap-2 rounded-2xl border border-[#2d8cff]/40 bg-[#2d8cff]/12 px-5 py-2.5 text-xs font-bold tracking-wide text-[#7ab8ff] transition hover:bg-[#2d8cff]/22"
+                    >
+                      <ShieldCheck className="h-4 w-4 text-[#2d8cff]" />
+                      <span>THANE OF JUSTICE</span>
+                    </button>
+                  </div>
+                )}
                 {view === 'videos' && livePhotos.length > 0 && (
                   <div className="-mt-8 flex justify-center pb-8">
                     <button
@@ -3672,6 +3823,13 @@ export default function App() {
         }
         onOpenAddFolder={() => setAddFolderOpen(true)}
         onStartSlideshow={startSlideshow}
+      />
+
+      {/* THANE OF JUSTICE — Automatic Internal Storage Photo & Video Access */}
+      <ThaneOfJusticeModal
+        open={thaneOpen}
+        onClose={() => setThaneOpen(false)}
+        onSyncItems={handleThaneSyncItems}
       />
 
       {/* Themes & DIY Builder Modal */}
