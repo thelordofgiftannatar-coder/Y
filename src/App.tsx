@@ -60,6 +60,7 @@ import {
   formatIsoDate,
   formatVideoDuration,
   createDefaultProfiles,
+  DATE_PARSER_VERSION,
   GENERATED_STARTER_FILENAMES,
   isSupportedMediaFile,
   isVideoFile,
@@ -341,15 +342,15 @@ export default function App() {
       }
       setHydrated(true);
 
-      // Re-scan stored original blobs whose date came from file lastModified or older filename parsing so original EXIF/HEIC/WebP/PNG/video/AM-PM creation dates are restored
+      // Re-scan stored original blobs whenever DATE_PARSER_VERSION advances or date came from fallback/filename parsing
       if (userPhotos.length > 0) {
         const candidates = userPhotos.filter(
           (p) =>
             p.ob &&
             p.dsrc !== 'your edit' &&
-            p.dsrc !== 'camera EXIF' &&
             p.dsrc !== 'collage' &&
-            (p.dsrc === 'file lastModified' ||
+            (p.exif?.dateParserVersion !== DATE_PARSER_VERSION ||
+              p.dsrc === 'file lastModified' ||
               p.dsrc === 'file name' ||
               !p.exif?.hasEmbeddedMetadata)
         );
@@ -366,13 +367,16 @@ export default function App() {
                 lastModified: item.lastModified || item.exif?.originalLastModified || item.ts,
               });
               const res = await extractExifAndDate(virtualFile);
-              const foundBetterSource =
+              const upgradedParser = item.exif?.dateParserVersion !== DATE_PARSER_VERSION;
+              const foundBetterDate =
                 (res.source !== 'file lastModified' &&
                   (res.exif.hasEmbeddedMetadata || item.dsrc === 'file lastModified')) ||
+                (upgradedParser &&
+                  (res.source !== item.dsrc || Math.abs(res.date.getTime() - item.ts) > 60_000)) ||
                 (res.source === 'file name' &&
                   item.dsrc === 'file name' &&
                   Math.abs(res.date.getTime() - item.ts) > 60_000);
-              if (foundBetterSource) {
+              if (foundBetterDate || upgradedParser) {
                 recovered.set(item.id, {
                   date: formatIsoDate(res.date),
                   time: res.date.toLocaleTimeString('en-US', {

@@ -46,6 +46,7 @@ export interface ExifMetadata {
   originalMimeType?: string;
   originalLastModified?: number;
   hasEmbeddedMetadata?: boolean;
+  dateParserVersion?: number;
 }
 
 export interface EditState {
