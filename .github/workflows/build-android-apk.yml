@@ -213,7 +213,7 @@ jobs:
           echo "BW_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "BW_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
 
-          python3 - <<'PY'
+          BW_VERSION_CODE="$VERSION_CODE" BW_VERSION_NAME="$VERSION_NAME" python3 - <<'PY'
           import os, re
           from pathlib import Path
 
