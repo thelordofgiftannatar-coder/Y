@@ -4,8 +4,10 @@ import {
   Archive,
   ArrowLeft,
   ArrowUpDown,
+  CalendarClock,
   Check,
   Clock,
+  Columns2,
   Download,
   Folder,
   FolderPlus,
@@ -17,6 +19,7 @@ import {
   Lock,
   Mic,
   MoreVertical,
+  Pin,
   Play,
   PlayCircle,
   Plus,
@@ -104,12 +107,53 @@ import {
   type ThaneSyncSummary,
 } from './components/ThaneOfJusticeModal';
 import { SettingsModal } from './components/SettingsModal';
+import { DateTimelineScrubber } from './components/DateTimelineScrubber';
+import { ExportBackupModal } from './components/ExportBackupModal';
+import { WifiSyncModal } from './components/WifiSyncModal';
+import { FixDatesModal } from './components/FixDatesModal';
+import { AlbumCoverModal } from './components/AlbumCoverModal';
+import { ImportBackupModal } from './components/ImportBackupModal';
+import { ComparePhotosModal } from './components/ComparePhotosModal';
+import { BatchOrganizeModal } from './components/BatchOrganizeModal';
+import { CleanerModal } from './components/CleanerModal';
+import { EncryptedVaultModal } from './components/EncryptedVaultModal';
+import { SlideshowModal } from './components/SlideshowModal';
+import { StorageOptimizerModal } from './components/StorageOptimizerModal';
+import { WatermarkModal } from './components/WatermarkModal';
+import { PrivacyStripperModal } from './components/PrivacyStripperModal';
+import { ColorExplorerModal } from './components/ColorExplorerModal';
+import { TimeMachineModal } from './components/TimeMachineModal';
+import { ContactSheetModal } from './components/ContactSheetModal';
+import { TagManagerModal } from './components/TagManagerModal';
+import { LibraryHealthModal } from './components/LibraryHealthModal';
+import { RatingsFilterModal } from './components/RatingsFilterModal';
+import { BatchResizeModal } from './components/BatchResizeModal';
+import { GifMakerModal } from './components/GifMakerModal';
+import { HistogramModal } from './components/HistogramModal';
+import { BeforeAfterModal } from './components/BeforeAfterModal';
+import { LocationTaggerModal } from './components/LocationTaggerModal';
+import { CatalogExportModal } from './components/CatalogExportModal';
+import { AlbumManagerModal } from './components/AlbumManagerModal';
+import { LoupeModal } from './components/LoupeModal';
+import { CarouselSlicerModal } from './components/CarouselSlicerModal';
+import { WallpaperPreviewModal } from './components/WallpaperPreviewModal';
+import { CaptionStudioModal } from './components/CaptionStudioModal';
+import { LibraryLogModal } from './components/LibraryLogModal';
+import { CollageMakerModal } from './components/CollageMakerModal';
+import { PdfBookModal } from './components/PdfBookModal';
+import { BurstFinderModal } from './components/BurstFinderModal';
+import { CameraInsightsModal } from './components/CameraInsightsModal';
+import { SmartRulesModal } from './components/SmartRulesModal';
+import { ColorPopModal } from './components/ColorPopModal';
 import {
   checkThanePermission,
+  desktopItemsToDiscovered,
   discoverItemsFromFileList,
+  getDesktopBridge,
   getThaneAutoSync,
   getThaneIncludeVideos,
   getThanePlatformMode,
+  isDesktopPcApp,
   markThaneSynced,
   materializeThaneDesktopFile,
   materializeThaneNativeFile,
@@ -245,6 +289,56 @@ export default function App() {
   const [windowsModalOpen, setWindowsModalOpen] = useState(false);
   const [thaneOpen, setThaneOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [wifiSyncOpen, setWifiSyncOpen] = useState(false);
+  const [fixDatesOpen, setFixDatesOpen] = useState(false);
+  const [importBackupOpen, setImportBackupOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [batchOrganizeOpen, setBatchOrganizeOpen] = useState(false);
+  const [cleanerOpen, setCleanerOpen] = useState(false);
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [slideshowModalOpen, setSlideshowModalOpen] = useState(false);
+  const [optimizerOpen, setOptimizerOpen] = useState(false);
+  const [watermarkOpen, setWatermarkOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [colorExplorerOpen, setColorExplorerOpen] = useState(false);
+  const [timeMachineOpen, setTimeMachineOpen] = useState(false);
+  const [contactSheetOpen, setContactSheetOpen] = useState(false);
+  const [tagManagerOpen, setTagManagerOpen] = useState(false);
+  const [healthOpen, setHealthOpen] = useState(false);
+  const [ratingsOpen, setRatingsOpen] = useState(false);
+  const [batchResizeOpen, setBatchResizeOpen] = useState(false);
+  const [gifMakerOpen, setGifMakerOpen] = useState(false);
+  const [histogramOpen, setHistogramOpen] = useState(false);
+  const [beforeAfterOpen, setBeforeAfterOpen] = useState(false);
+  const [locationTaggerOpen, setLocationTaggerOpen] = useState(false);
+  const [catalogExportOpen, setCatalogExportOpen] = useState(false);
+  const [albumManagerOpen, setAlbumManagerOpen] = useState(false);
+  const [loupeOpen, setLoupeOpen] = useState(false);
+  const [slicerOpen, setSlicerOpen] = useState(false);
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
+  const [captionOpen, setCaptionOpen] = useState(false);
+  const [libraryLogOpen, setLibraryLogOpen] = useState(false);
+  const [collageOpen, setCollageOpen] = useState(false);
+  const [pdfBookOpen, setPdfBookOpen] = useState(false);
+  const [burstFinderOpen, setBurstFinderOpen] = useState(false);
+  const [cameraInsightsOpen, setCameraInsightsOpen] = useState(false);
+  const [smartRulesOpen, setSmartRulesOpen] = useState(false);
+  const [colorPopOpen, setColorPopOpen] = useState(false);
+  const [photoRatings, setPhotoRatings] = useState<Record<number, number>>({});
+  const [photoNotes, setPhotoNotes] = useState<Record<number, string>>({});
+  const [slideshowOverride, setSlideshowOverride] = useState<PhotoItem[] | null>(null);
+  const [albumOptionsName, setAlbumOptionsName] = useState<string | null>(null);
+  const [pinnedFolders, setPinnedFolders] = useState<string[]>([]);
+  const [folderOrder, setFolderOrder] = useState<string[]>([]);
+  const [folderCovers, setFolderCovers] = useState<Record<string, number>>({});
+  const [autoWatchEnabled, setAutoWatchEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('bw-pc-autowatch') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [uploadAllState, setUploadAllState] = useState<{
     active: boolean;
     phase: string;
@@ -300,6 +394,7 @@ export default function App() {
 
   const nextIdRef = useRef<number>(10);
   const openerReturnScrollRef = useRef<number>(0);
+  const lastSelectedIdRef = useRef<number | null>(null);
   const bgWorkerDoneIdsRef = useRef<Set<number>>(new Set());
   const bgGeminiDoneIdsRef = useRef<Set<number>>(new Set());
   const bgWorkerRunningRef = useRef<boolean>(false);
@@ -340,14 +435,43 @@ export default function App() {
     let active = true;
     (async () => {
       void requestPersistentStorage();
-      const [storedPhotos, storedProfiles, storedGif] = await Promise.all([
-        loadPhotosFromDb(),
-        loadProfilesFromDb(),
-        kvGet<Blob>('gifbg'),
-      ]);
+      const [storedPhotos, storedProfiles, storedGif, storedAlbumPrefs, storedRatings] =
+        await Promise.all([
+          loadPhotosFromDb(),
+          loadProfilesFromDb(),
+          kvGet<Blob>('gifbg'),
+          kvGet<{
+            pinnedFolders?: string[];
+            folderOrder?: string[];
+            folderCovers?: Record<string, number>;
+          }>('bw-album-prefs'),
+          kvGet<{
+            ratings?: Record<number, number>;
+            notes?: Record<number, string>;
+          }>('bw-photo-ratings'),
+        ]);
       if (!active) return;
 
       if (storedGif) setGifBgBlob(storedGif);
+      if (storedAlbumPrefs) {
+        if (Array.isArray(storedAlbumPrefs.pinnedFolders)) {
+          setPinnedFolders(storedAlbumPrefs.pinnedFolders);
+        }
+        if (Array.isArray(storedAlbumPrefs.folderOrder)) {
+          setFolderOrder(storedAlbumPrefs.folderOrder);
+        }
+        if (storedAlbumPrefs.folderCovers && typeof storedAlbumPrefs.folderCovers === 'object') {
+          setFolderCovers(storedAlbumPrefs.folderCovers);
+        }
+      }
+      if (storedRatings) {
+        if (storedRatings.ratings && typeof storedRatings.ratings === 'object') {
+          setPhotoRatings(storedRatings.ratings);
+        }
+        if (storedRatings.notes && typeof storedRatings.notes === 'object') {
+          setPhotoNotes(storedRatings.notes);
+        }
+      }
 
       const isGeneratedStarter = (p: PhotoItem) =>
         GENERATED_STARTER_FILENAMES.has(p.name) && p.dsrc === 'camera EXIF';
@@ -696,26 +820,40 @@ export default function App() {
       f.items[0] ? resolvePhotoTimestamp(f.items[0]) : 0;
     const latestUploadTs = (f: { name: string; items: PhotoItem[] }) =>
       f.items.length ? Math.max(...f.items.map(resolveUploadedTimestamp)) : 0;
-    switch (sortMode) {
-      case 'oldest':
-        return list.sort((a, b) => latestTs(a) - latestTs(b) || a.name.localeCompare(b.name));
-      case 'uploaded_newest':
-        return list.sort((a, b) => latestUploadTs(b) - latestUploadTs(a) || a.name.localeCompare(b.name));
-      case 'uploaded_oldest':
-        return list.sort((a, b) => latestUploadTs(a) - latestUploadTs(b) || a.name.localeCompare(b.name));
-      case 'largest':
-        return list.sort((a, b) => b.size - a.size);
-      case 'smallest':
-        return list.sort((a, b) => a.size - b.size);
-      case 'name_asc':
-        return list.sort((a, b) => a.name.localeCompare(b.name));
-      case 'name_desc':
-        return list.sort((a, b) => b.name.localeCompare(a.name));
-      case 'newest':
-      default:
-        return list.sort((a, b) => latestTs(b) - latestTs(a) || a.name.localeCompare(b.name));
-    }
-  }, [customFolders, livePhotos, sortMode, newestSort]);
+    const sorted = (() => {
+      switch (sortMode) {
+        case 'oldest':
+          return list.sort((a, b) => latestTs(a) - latestTs(b) || a.name.localeCompare(b.name));
+        case 'uploaded_newest':
+          return list.sort((a, b) => latestUploadTs(b) - latestUploadTs(a) || a.name.localeCompare(b.name));
+        case 'uploaded_oldest':
+          return list.sort((a, b) => latestUploadTs(a) - latestUploadTs(b) || a.name.localeCompare(b.name));
+        case 'largest':
+          return list.sort((a, b) => b.size - a.size);
+        case 'smallest':
+          return list.sort((a, b) => a.size - b.size);
+        case 'name_asc':
+          return list.sort((a, b) => a.name.localeCompare(b.name));
+        case 'name_desc':
+          return list.sort((a, b) => b.name.localeCompare(a.name));
+        case 'newest':
+        default:
+          return list.sort((a, b) => latestTs(b) - latestTs(a) || a.name.localeCompare(b.name));
+      }
+    })();
+
+    const pinSet = new Set(pinnedFolders);
+    const orderIdx = new Map(folderOrder.map((name, i) => [name, i]));
+    return sorted.sort((a, b) => {
+      const aPin = pinSet.has(a.name) ? 0 : 1;
+      const bPin = pinSet.has(b.name) ? 0 : 1;
+      if (aPin !== bPin) return aPin - bPin;
+      const aOrd = orderIdx.has(a.name) ? orderIdx.get(a.name)! : Number.MAX_SAFE_INTEGER;
+      const bOrd = orderIdx.has(b.name) ? orderIdx.get(b.name)! : Number.MAX_SAFE_INTEGER;
+      if (aOrd !== bOrd) return aOrd - bOrd;
+      return 0;
+    });
+  }, [customFolders, folderOrder, livePhotos, newestSort, pinnedFolders, sortMode]);
 
   const folderNames = useMemo(
     () =>
@@ -1314,6 +1452,68 @@ export default function App() {
     })();
   }, [hydrated, handleThaneSyncItems]);
 
+  // Persist album preferences (pins, custom order, custom cover IDs)
+  const updateAlbumPrefs = useCallback(
+    (
+      nextPinned: string[],
+      nextOrder: string[],
+      nextCovers: Record<string, number>
+    ) => {
+      setPinnedFolders(nextPinned);
+      setFolderOrder(nextOrder);
+      setFolderCovers(nextCovers);
+      void kvSet('bw-album-prefs', {
+        pinnedFolders: nextPinned,
+        folderOrder: nextOrder,
+        folderCovers: nextCovers,
+      });
+    },
+    []
+  );
+
+  // PC Desktop Auto-Watch Folders (Live Sync, photos only) & Wi-Fi Sync receiver
+  useEffect(() => {
+    try {
+      localStorage.setItem('bw-pc-autowatch', autoWatchEnabled ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    const bridge = getDesktopBridge();
+    if (!hydrated || !bridge?.setAutoWatch) return;
+    void bridge.setAutoWatch(autoWatchEnabled).catch(() => {});
+  }, [autoWatchEnabled, hydrated]);
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!hydrated || !bridge) return;
+    const unsubWatch = bridge.onNewPhotosDetected?.((rawItems) => {
+      const photosOnly = desktopItemsToDiscovered(rawItems).filter((x) => !x.isVideo);
+      if (!photosOnly.length) return;
+      void handleThaneSyncItems(photosOnly, () => {}).then((res) => {
+        if (res.added > 0) {
+          setUploadStatus(
+            `Auto-imported ${res.added} new photo${res.added === 1 ? '' : 's'}`
+          );
+          window.setTimeout(() => setUploadStatus(null), 2600);
+        }
+      });
+    });
+    const unsubWifi = bridge.onWifiPhotoReceived?.((rawItem) => {
+      const discovered = desktopItemsToDiscovered([rawItem]).filter((x) => !x.isVideo);
+      if (!discovered.length) return;
+      void handleThaneSyncItems(discovered, () => {}).then((res) => {
+        if (res.added > 0) {
+          setUploadStatus(`Received ${rawItem.name} over Wi-Fi`);
+          window.setTimeout(() => setUploadStatus(null), 2600);
+        }
+      });
+    });
+    return () => {
+      unsubWatch?.();
+      unsubWifi?.();
+    };
+  }, [handleThaneSyncItems, hydrated]);
+
   // Windows 11 PWA File Handler launchQueue consumer
   useWindowsFileOpener(
     useCallback(
@@ -1653,22 +1853,173 @@ export default function App() {
     openInMainOpener(arr, 0);
   }, [displayedPhotos, livePhotos, openInMainOpener]);
 
-  // Windows PC desktop keyboard shortcut ('S' starts slideshow from gallery)
+  // Desktop keyboard triage: Ctrl/Cmd+A select all, Escape clear, F favourite, Delete trash, S slideshow
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (openerState || editingPhoto || addFolderOpen || windowsModalOpen || importOpen) return;
+      if (
+        openerState ||
+        editingPhoto ||
+        addFolderOpen ||
+        windowsModalOpen ||
+        importOpen ||
+        settingsOpen ||
+        exportOpen ||
+        wifiSyncOpen ||
+        fixDatesOpen ||
+        importBackupOpen ||
+        compareOpen ||
+        batchOrganizeOpen ||
+        cleanerOpen ||
+        vaultOpen ||
+        slideshowModalOpen ||
+        optimizerOpen ||
+        watermarkOpen ||
+        privacyOpen ||
+        colorExplorerOpen ||
+        timeMachineOpen ||
+        contactSheetOpen ||
+        tagManagerOpen ||
+        healthOpen ||
+        ratingsOpen ||
+        batchResizeOpen ||
+        gifMakerOpen ||
+        histogramOpen ||
+        beforeAfterOpen ||
+        locationTaggerOpen ||
+        catalogExportOpen ||
+        albumManagerOpen ||
+        loupeOpen ||
+        slicerOpen ||
+        wallpaperOpen ||
+        captionOpen ||
+        libraryLogOpen ||
+        collageOpen ||
+        pdfBookOpen ||
+        burstFinderOpen ||
+        cameraInsightsOpen ||
+        smartRulesOpen ||
+        colorPopOpen ||
+        albumOptionsName
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
         return;
       }
-      if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && key === 'a') {
+        if (displayedPhotos.length > 0) {
+          e.preventDefault();
+          setSelectMode(true);
+          setSelectedIds(new Set(displayedPhotos.map((p) => p.id)));
+        }
+        return;
+      }
+
+      if (key === 'escape' && selectMode) {
+        e.preventDefault();
+        setSelectMode(false);
+        setSelectedIds(new Set());
+        return;
+      }
+
+      if (selectMode && selectedIds.size > 0 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (key === 'f') {
+          e.preventDefault();
+          const chosen = photosRef.current.filter((p) => selectedIds.has(p.id));
+          const allFav = chosen.length > 0 && chosen.every((p) => p.fav);
+          const changed: PhotoItem[] = [];
+          setPhotos((prev) =>
+            prev.map((p) => {
+              if (!selectedIds.has(p.id)) return p;
+              const next = { ...p, fav: !allFav };
+              changed.push(next);
+              return next;
+            })
+          );
+          if (changed.length) void putPhotosToDb(changed);
+          setUploadStatus(allFav ? 'Removed from Favourites' : `Favourited ${changed.length} items`);
+          window.setTimeout(() => setUploadStatus(null), 1800);
+          return;
+        }
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          e.preventDefault();
+          const restore = view === 'trash';
+          const changed: PhotoItem[] = [];
+          setPhotos((prev) =>
+            prev.map((p) => {
+              if (!selectedIds.has(p.id)) return p;
+              const next = { ...p, del: !restore };
+              changed.push(next);
+              return next;
+            })
+          );
+          if (changed.length) void putPhotosToDb(changed);
+          setSelectedIds(new Set());
+          setSelectMode(false);
+          return;
+        }
+      }
+
+      if (key === 's' && !e.ctrlKey && !e.metaKey && !e.altKey && !selectMode) {
         e.preventDefault();
         startSlideshow();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [addFolderOpen, editingPhoto, importOpen, openerState, startSlideshow, windowsModalOpen]);
+  }, [
+    addFolderOpen,
+    albumOptionsName,
+    batchOrganizeOpen,
+    cleanerOpen,
+    compareOpen,
+    displayedPhotos,
+    editingPhoto,
+    exportOpen,
+    fixDatesOpen,
+    importBackupOpen,
+    importOpen,
+    openerState,
+    optimizerOpen,
+    selectMode,
+    selectedIds,
+    settingsOpen,
+    slideshowModalOpen,
+    startSlideshow,
+    vaultOpen,
+    watermarkOpen,
+    privacyOpen,
+    colorExplorerOpen,
+    timeMachineOpen,
+    contactSheetOpen,
+    tagManagerOpen,
+    healthOpen,
+    ratingsOpen,
+    batchResizeOpen,
+    gifMakerOpen,
+    histogramOpen,
+    beforeAfterOpen,
+    locationTaggerOpen,
+    catalogExportOpen,
+    albumManagerOpen,
+    loupeOpen,
+    slicerOpen,
+    wallpaperOpen,
+    captionOpen,
+    libraryLogOpen,
+    collageOpen,
+    pdfBookOpen,
+    burstFinderOpen,
+    cameraInsightsOpen,
+    smartRulesOpen,
+    colorPopOpen,
+    view,
+    wifiSyncOpen,
+    windowsModalOpen,
+  ]);
 
   const openerPhotos = useMemo(() => {
     if (!openerState) return [];
@@ -1832,6 +2183,99 @@ export default function App() {
       return { updated: true, source: res.source, dateStr: `${nextDate} ${nextTime}` };
     }
     return { updated: false, source: item.dsrc, dateStr: `${item.date} ${item.time}` };
+  };
+
+  const handleAutoRescanFlagged = async (
+    ids: number[]
+  ): Promise<{ scanned: number; fixed: number }> => {
+    const idSet = new Set(ids);
+    const targets = photosRef.current.filter((p) => idSet.has(p.id) && p.ob);
+    const updatedMap = new Map<number, PhotoItem>();
+    for (const item of targets) {
+      try {
+        const blob = item.ob!;
+        const virtualFile = new File([blob], item.name, {
+          type: item.exif?.originalMimeType || blob.type || undefined,
+          lastModified: item.lastModified || item.exif?.originalLastModified || item.ts,
+        });
+        const res = await extractExifAndDate(virtualFile);
+        const nextTs = res.date.getTime();
+        const nextDate = formatIsoDate(res.date);
+        const nextTime = res.date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        const changed =
+          Math.abs(nextTs - (item.ts || 0)) > 1000 ||
+          res.source !== item.dsrc ||
+          Boolean(res.exif.hasEmbeddedMetadata && !item.exif?.hasEmbeddedMetadata);
+        if (changed) {
+          updatedMap.set(item.id, {
+            ...item,
+            ts: nextTs,
+            date: nextDate,
+            time: nextTime,
+            dsrc: res.source,
+            exif: {
+              ...item.exif,
+              ...res.exif,
+              originalLastModified: item.lastModified || item.exif?.originalLastModified || nextTs,
+            },
+            tags: Array.from(
+              new Set([
+                ...item.tags.filter((t) => !/^\d{4}$/.test(t) && !MONTHS.includes(t)),
+                MONTHS[res.date.getMonth()],
+                String(res.date.getFullYear()),
+              ])
+            ),
+          });
+        }
+      } catch {
+        // skip unreadable blob
+      }
+    }
+    if (updatedMap.size > 0) {
+      const changedList = Array.from(updatedMap.values());
+      setPhotos((prev) => prev.map((p) => updatedMap.get(p.id) || p));
+      await putPhotosToDb(changedList);
+    }
+    return { scanned: targets.length, fixed: updatedMap.size };
+  };
+
+  const handleBatchSetDate = async (
+    ids: number[],
+    baseDate: Date,
+    stepMinutes: number
+  ): Promise<void> => {
+    const idSet = new Set(ids);
+    const ordered = displayedPhotos.filter((p) => idSet.has(p.id));
+    const extras = photosRef.current.filter(
+      (p) => idSet.has(p.id) && !ordered.some((o) => o.id === p.id)
+    );
+    const sequence = [...ordered, ...extras];
+    const updatedMap = new Map<number, PhotoItem>();
+    sequence.forEach((item, idx) => {
+      const d = new Date(baseDate.getTime() + idx * stepMinutes * 60_000);
+      const nextTs = d.getTime();
+      const nextDate = formatIsoDate(d);
+      const nextTime = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      updatedMap.set(item.id, {
+        ...item,
+        ts: nextTs,
+        date: nextDate,
+        time: nextTime,
+        dsrc: 'your edit',
+        tags: Array.from(
+          new Set([
+            ...item.tags.filter((t) => !/^\d{4}$/.test(t) && !MONTHS.includes(t)),
+            MONTHS[d.getMonth()],
+            String(d.getFullYear()),
+          ])
+        ),
+      });
+    });
+    if (updatedMap.size > 0) {
+      const changedList = Array.from(updatedMap.values());
+      setPhotos((prev) => prev.map((p) => updatedMap.get(p.id) || p));
+      await putPhotosToDb(changedList);
+    }
   };
 
   const handleDescribePhotoWithAi = async (photo: PhotoItem) => {
@@ -2750,58 +3194,86 @@ export default function App() {
                       ? true
                       : f.name.toLowerCase().includes(titleFilterText.toLowerCase())
                   )
-                  .map((f) => (
-                    <button
-                      key={f.name}
-                      onClick={() => {
-                        setCurrentFolder(f.name);
-                        setView('folder');
-                      }}
-                      className="group min-w-0 text-left focus:outline-none"
-                    >
-                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-[#161618] ring-1 ring-white/[0.06] transition duration-200 group-active:scale-[0.97]">
-                        {f.items[0] ? (
-                          <img
-                            src={f.items[0].thumbSrc || f.items[0].src}
-                            alt={f.name}
-                            className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-                          />
-                        ) : f.name.toLowerCase() === 'screenshots' ? (
-                          <PaperPlaneEmptyState
-                            compact
-                            message="No photos or videos"
-                            actionLabel="Capture now"
-                            onAction={() => {
-                              setImportPresetDefaults({
-                                profileId: activeProfileId,
-                                target: 'gallery',
-                                preset: activeProfile?.compressionPreset || 'balanced',
-                                folderOverride: f.name,
-                              });
-                              setImportOpen(true);
-                            }}
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-[#1c1c1e]">
-                            <svg
-                              viewBox="0 0 64 52"
-                              className="h-12 w-14 text-[#d4d4d8]"
-                              fill="currentColor"
-                              aria-hidden="true"
-                            >
-                              <path d="M8 2h48a6 6 0 0 1 6 6v36a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V8a6 6 0 0 1 6-6Zm0 6v32l14-16 11 12 9-10 14 14V8H8Zm34 6a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z" />
-                            </svg>
+                  .map((f) => {
+                    const coverItem =
+                      (folderCovers[f.name] !== undefined
+                        ? f.items.find((x) => x.id === folderCovers[f.name])
+                        : undefined) || f.items[0];
+                    const isPinned = pinnedFolders.includes(f.name);
+                    return (
+                      <div key={f.name} className="group relative min-w-0">
+                        <button
+                          onClick={() => {
+                            setCurrentFolder(f.name);
+                            setView('folder');
+                          }}
+                          className="w-full min-w-0 text-left focus:outline-none"
+                        >
+                          <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-[#161618] ring-1 ring-white/[0.06] transition duration-200 group-active:scale-[0.97]">
+                            {coverItem ? (
+                              <img
+                                src={coverItem.thumbSrc || coverItem.src}
+                                alt={f.name}
+                                className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                              />
+                            ) : f.name.toLowerCase() === 'screenshots' ? (
+                              <PaperPlaneEmptyState
+                                compact
+                                message="No photos or videos"
+                                actionLabel="Capture now"
+                                onAction={() => {
+                                  setImportPresetDefaults({
+                                    profileId: activeProfileId,
+                                    target: 'gallery',
+                                    preset: activeProfile?.compressionPreset || 'balanced',
+                                    folderOverride: f.name,
+                                  });
+                                  setImportOpen(true);
+                                }}
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center bg-[#1c1c1e]">
+                                <svg
+                                  viewBox="0 0 64 52"
+                                  className="h-12 w-14 text-[#d4d4d8]"
+                                  fill="currentColor"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M8 2h48a6 6 0 0 1 6 6v36a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6V8a6 6 0 0 1 6-6Zm0 6v32l14-16 11 12 9-10 14 14V8H8Zm34 6a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z" />
+                                </svg>
+                              </div>
+                            )}
+                            {isPinned && (
+                              <span
+                                className="pointer-events-none absolute top-2 left-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-[#7ab8ff] backdrop-blur-sm"
+                                title="Pinned album"
+                              >
+                                <Pin className="h-3 w-3" />
+                              </span>
+                            )}
                           </div>
-                        )}
+                          <div className="mt-2 truncate text-[15px] leading-snug font-medium text-[var(--tx)]">
+                            {f.name}
+                          </div>
+                          <div className="font-mono-num text-[13px] leading-tight text-[#8e8e93]">
+                            {f.items.length}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAlbumOptionsName(f.name);
+                          }}
+                          className="absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white/85 opacity-75 backdrop-blur-sm transition hover:bg-black/85 hover:text-white group-hover:opacity-100 sm:opacity-0"
+                          aria-label={`Album options for ${f.name}`}
+                          title="Pin, reorder, or choose cover"
+                        >
+                          <MoreVertical className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                      <div className="mt-2 truncate text-[15px] leading-snug font-medium text-[var(--tx)]">
-                        {f.name}
-                      </div>
-                      <div className="font-mono-num text-[13px] leading-tight text-[#8e8e93]">
-                        {f.items.length}
-                      </div>
-                    </button>
-                  ))}
+                    );
+                  })}
               </div>
             ) : (
               <PaperPlaneEmptyState
@@ -3238,6 +3710,7 @@ export default function App() {
 
                       return (
                         <motion.section
+                          id={`date-sec-${groupKey}`}
                           key={groupKey}
                           layout="position"
                           initial={{ opacity: 0, y: 8 }}
@@ -3453,8 +3926,30 @@ export default function App() {
                                         longPressTriggeredRef.current = false;
                                         return;
                                       }
-                                      if (selectMode || e.shiftKey) {
+                                      const isRangeClick =
+                                        e.shiftKey && lastSelectedIdRef.current !== null;
+                                      const isToggleClick = e.ctrlKey || e.metaKey;
+                                      if (selectMode || e.shiftKey || isToggleClick) {
                                         if (!selectMode) setSelectMode(true);
+                                        if (isRangeClick) {
+                                          const a = displayedPhotos.findIndex(
+                                            (x) => x.id === lastSelectedIdRef.current
+                                          );
+                                          const b = displayedPhotos.findIndex((x) => x.id === p.id);
+                                          if (a >= 0 && b >= 0) {
+                                            const lo = Math.min(a, b);
+                                            const hi = Math.max(a, b);
+                                            setSelectedIds((prev) => {
+                                              const next = new Set(prev);
+                                              for (let i = lo; i <= hi; i++) {
+                                                next.add(displayedPhotos[i].id);
+                                              }
+                                              return next;
+                                            });
+                                            lastSelectedIdRef.current = p.id;
+                                            return;
+                                          }
+                                        }
                                         setSelectedIds((prev) => {
                                           const next = new Set(prev);
                                           const allSelected = stackIds.every((id) => next.has(id));
@@ -3465,6 +3960,7 @@ export default function App() {
                                           }
                                           return next;
                                         });
+                                        lastSelectedIdRef.current = p.id;
                                       } else {
                                         const idx = displayedPhotos.findIndex((x) => x.id === p.id);
                                         openInMainOpener(displayedPhotos, idx);
@@ -3616,6 +4112,37 @@ export default function App() {
           </div>
         )}
 
+        {/* Exact Date Timeline Scrubber on right edge */}
+        {!selectMode &&
+          groupedTimeline.length >= 2 &&
+          !groupedTimeline[0][0].startsWith('__sorted__') &&
+          (view === 'photos' ||
+            view === 'favs' ||
+            view === 'videos' ||
+            view === 'folder' ||
+            view === 'archive' ||
+            view === 'locked') && (
+            <DateTimelineScrubber
+              sections={groupedTimeline.map(([groupKey, groupPhotos]) => {
+                const label =
+                  zoomMode === 'month'
+                    ? (() => {
+                        const [y, m] = groupKey.split('-').map(Number);
+                        return new Date(y, m - 1, 1).toLocaleDateString('en-US', {
+                          month: 'short',
+                          year: 'numeric',
+                        });
+                      })()
+                    : dayLabel(groupKey);
+                return {
+                  key: groupKey,
+                  label,
+                  sublabel: `${groupPhotos.length} ${groupPhotos.length === 1 ? 'item' : 'items'}`,
+                };
+              })}
+            />
+          )}
+
         {/* Floating Quick Zoom Squircle + Bottom Selection Action Sheet */}
         {selectMode && (
           <>
@@ -3672,6 +4199,51 @@ export default function App() {
                     <Plus className="h-5 w-5" />
                     <span>Create</span>
                   </button>
+
+                  <button
+                    onClick={() => {
+                      const chosen = photosRef.current.filter((p) => selectedIds.has(p.id));
+                      const allFav = chosen.length > 0 && chosen.every((p) => p.fav);
+                      const changed: PhotoItem[] = [];
+                      setPhotos((prev) =>
+                        prev.map((p) => {
+                          if (!selectedIds.has(p.id)) return p;
+                          const next = { ...p, fav: !allFav };
+                          changed.push(next);
+                          return next;
+                        })
+                      );
+                      if (changed.length) void putPhotosToDb(changed);
+                      setUploadStatus(
+                        allFav ? 'Removed from Favourites' : `Favourited ${changed.length} items`
+                      );
+                      window.setTimeout(() => setUploadStatus(null), 1800);
+                    }}
+                    disabled={selectedIds.size === 0}
+                    className="flex min-w-[74px] shrink-0 flex-col items-center gap-1.5 rounded-2xl px-2.5 py-2 text-xs font-medium text-[var(--tx)] transition hover:bg-white/8 disabled:opacity-40"
+                  >
+                    <Star className="h-5 w-5" />
+                    <span>Favourite</span>
+                  </button>
+
+                  <button
+                    onClick={() => setFixDatesOpen(true)}
+                    disabled={selectedIds.size === 0}
+                    className="flex min-w-[74px] shrink-0 flex-col items-center gap-1.5 rounded-2xl px-2.5 py-2 text-xs font-medium text-[var(--tx)] transition hover:bg-white/8 disabled:opacity-40"
+                  >
+                    <CalendarClock className="h-5 w-5" />
+                    <span>Fix date</span>
+                  </button>
+
+                  {selectedIds.size >= 2 && selectedIds.size <= 4 && (
+                    <button
+                      onClick={() => setCompareOpen(true)}
+                      className="flex min-w-[74px] shrink-0 flex-col items-center gap-1.5 rounded-2xl px-2.5 py-2 text-xs font-medium text-[#7ab8ff] transition hover:bg-white/8"
+                    >
+                      <Columns2 className="h-5 w-5" />
+                      <span>Compare</span>
+                    </button>
+                  )}
 
                   <button
                     onClick={() => {
@@ -4022,7 +4594,877 @@ export default function App() {
         onOpenToolsPanel={() => setPanelTab('tools')}
         onOpenMap={() => setPanelTab('map')}
         onFindDuplicates={() => void findDuplicates()}
+        autoWatchEnabled={autoWatchEnabled}
+        autoWatchSupported={isDesktopPcApp()}
+        onToggleAutoWatch={(next) => setAutoWatchEnabled(next)}
+        onOpenExportBackup={() => setExportOpen(true)}
+        onOpenImportBackup={() => setImportBackupOpen(true)}
+        onOpenWifiSync={() => setWifiSyncOpen(true)}
+        onOpenFixDates={() => setFixDatesOpen(true)}
+        onOpenBatchOrganize={() => setBatchOrganizeOpen(true)}
+        onOpenCleaner={() => setCleanerOpen(true)}
+        onOpenEncryptedVault={() => setVaultOpen(true)}
+        onOpenSlideshow={() => {
+          setSlideshowOverride(null);
+          setSlideshowModalOpen(true);
+        }}
+        onOpenOptimizer={() => setOptimizerOpen(true)}
+        onOpenWatermark={() => setWatermarkOpen(true)}
+        onOpenPrivacyStripper={() => setPrivacyOpen(true)}
+        onOpenColorExplorer={() => setColorExplorerOpen(true)}
+        onOpenTimeMachine={() => setTimeMachineOpen(true)}
+        onOpenContactSheet={() => setContactSheetOpen(true)}
+        onOpenTagManager={() => setTagManagerOpen(true)}
+        onOpenLibraryHealth={() => setHealthOpen(true)}
+        onOpenRatingsFilter={() => setRatingsOpen(true)}
+        onOpenBatchResize={() => setBatchResizeOpen(true)}
+        onOpenGifMaker={() => setGifMakerOpen(true)}
+        onOpenHistogram={() => setHistogramOpen(true)}
+        onOpenBeforeAfter={() => setBeforeAfterOpen(true)}
+        onOpenLocationTagger={() => setLocationTaggerOpen(true)}
+        onOpenCatalogExport={() => setCatalogExportOpen(true)}
+        onOpenAlbumManager={() => setAlbumManagerOpen(true)}
+        onOpenLoupe={() => setLoupeOpen(true)}
+        onOpenSlicer={() => setSlicerOpen(true)}
+        onOpenWallpaper={() => setWallpaperOpen(true)}
+        onOpenCaption={() => setCaptionOpen(true)}
+        onOpenLibraryLog={() => setLibraryLogOpen(true)}
+        onOpenCollage={() => setCollageOpen(true)}
+        onOpenPdfBook={() => setPdfBookOpen(true)}
+        onOpenBurstFinder={() => setBurstFinderOpen(true)}
+        onOpenCameraInsights={() => setCameraInsightsOpen(true)}
+        onOpenSmartRules={() => setSmartRulesOpen(true)}
+        onOpenColorPop={() => setColorPopOpen(true)}
       />
+
+      <ExportBackupModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        photos={photos}
+        folders={folderNames}
+      />
+
+      {importBackupOpen && (
+        <ImportBackupModal
+          open={true}
+          onClose={() => setImportBackupOpen(false)}
+          existingPhotos={photos}
+          onImportRestoredFiles={async (entries) => {
+            const files: File[] = [];
+            const folderMap: Record<string, string> = {};
+            const dateTakenMap: Record<string, number> = {};
+            for (const e of entries) {
+              files.push(e.file);
+              const k = `${e.file.name.toLowerCase()}|${e.file.size}|${e.file.lastModified || 0}`;
+              folderMap[k] = e.folder;
+              if (e.zipDateMs && e.zipDateMs > 631152000000) {
+                dateTakenMap[k] = e.zipDateMs;
+              }
+            }
+            return handleImportFiles(files, {
+              folderMap,
+              dateTakenMap,
+              fastMode: files.length >= 8,
+            });
+          }}
+        />
+      )}
+
+      <ComparePhotosModal
+        open={compareOpen}
+        photos={selectedPhotos.slice(0, 4)}
+        onClose={() => setCompareOpen(false)}
+        onToggleFav={(photoId) => {
+          const changed: PhotoItem[] = [];
+          setPhotos((prev) =>
+            prev.map((p) => {
+              if (p.id !== photoId) return p;
+              const next = { ...p, fav: !p.fav };
+              changed.push(next);
+              return next;
+            })
+          );
+          if (changed.length) void putPhotosToDb(changed);
+        }}
+        onTrash={(photoId) => {
+          const changed: PhotoItem[] = [];
+          setPhotos((prev) =>
+            prev.map((p) => {
+              if (p.id !== photoId) return p;
+              const next = { ...p, del: true };
+              changed.push(next);
+              return next;
+            })
+          );
+          if (changed.length) void putPhotosToDb(changed);
+          setSelectedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(photoId);
+            return next;
+          });
+        }}
+        onKeepOnly={(keepId, trashIds) => {
+          const tSet = new Set(trashIds);
+          const changed: PhotoItem[] = [];
+          setPhotos((prev) =>
+            prev.map((p) => {
+              if (!tSet.has(p.id)) return p;
+              const next = { ...p, del: true };
+              changed.push(next);
+              return next;
+            })
+          );
+          if (changed.length) void putPhotosToDb(changed);
+          setSelectedIds(new Set([keepId]));
+          setCompareOpen(false);
+          setSelectMode(false);
+          setUploadStatus(`Kept 1 photo · moved ${changed.length} to Trash`);
+          window.setTimeout(() => setUploadStatus(null), 2200);
+        }}
+      />
+
+      {batchOrganizeOpen && (
+        <BatchOrganizeModal
+          open={true}
+          onClose={() => setBatchOrganizeOpen(false)}
+          photos={photos}
+          folders={folderNames}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+          onBatchRename={async (updates) => {
+            const map = new Map(updates.map((u) => [u.id, u.name]));
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                const nextName = map.get(p.id);
+                if (!nextName || nextName === p.name) return p;
+                const next = { ...p, name: nextName };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+          onBatchOrganize={async (updates) => {
+            const map = new Map(updates.map((u) => [u.id, u.folder]));
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                const nextFolder = map.get(p.id);
+                if (!nextFolder || nextFolder === p.folder) return p;
+                const next = { ...p, folder: nextFolder };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+        />
+      )}
+
+      {cleanerOpen && (
+        <CleanerModal
+          open={true}
+          onClose={() => setCleanerOpen(false)}
+          photos={photos}
+          onTrashIds={(ids) => {
+            const idSet = new Set(ids);
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (!idSet.has(p.id)) return p;
+                const next = { ...p, del: true };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (changed.length) void putPhotosToDb(changed);
+          }}
+        />
+      )}
+
+      <EncryptedVaultModal
+        open={vaultOpen}
+        onClose={() => setVaultOpen(false)}
+        photos={photos}
+        onImportLockedFiles={async (entries) => {
+          const addedItems: PhotoItem[] = [];
+          const preset = activeProfile?.compressionPreset || 'balanced';
+          for (const e of entries) {
+            const k = `${e.file.name.toLowerCase()}|${e.file.size}|${e.file.lastModified || 0}`;
+            const item = await processSingleMediaFile(e.file, {
+              profileId: activeProfileId,
+              preset,
+              folderOverride: e.folder || 'Locked',
+              dateTakenMap: e.ts ? { [k]: e.ts } : undefined,
+              fastSkipDisplay: entries.length >= 8,
+            });
+            if (item) {
+              item.locked = true;
+              item.fav = e.fav;
+              item.dsrc = e.dsrc || item.dsrc;
+              addedItems.push(item);
+            }
+          }
+          if (addedItems.length > 0) {
+            await putPhotosToDb(addedItems);
+            setPhotos((prev) => [...addedItems, ...prev].sort(newestSort));
+          }
+          return addedItems.length;
+        }}
+      />
+
+      {optimizerOpen && (
+        <StorageOptimizerModal
+          open={true}
+          onClose={() => setOptimizerOpen(false)}
+          photos={photos}
+          onApplyOptimized={async (updates) => {
+            const map = new Map(updates.map((u) => [u.id, u]));
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                const u = map.get(p.id);
+                if (!u) return p;
+                const nextSrc = URL.createObjectURL(u.blob);
+                const next: PhotoItem = {
+                  ...p,
+                  blob: u.blob,
+                  src: nextSrc,
+                  compressedSize: u.compressedSize,
+                  compressedFormat: u.compressedFormat,
+                  compressionRatio: u.compressionRatio,
+                  width: u.width,
+                  height: u.height,
+                };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+        />
+      )}
+
+      <SlideshowModal
+        open={slideshowModalOpen}
+        photos={slideshowOverride || (displayedPhotos.length ? displayedPhotos : livePhotos)}
+        onClose={() => {
+          setSlideshowModalOpen(false);
+          setSlideshowOverride(null);
+        }}
+      />
+
+      {watermarkOpen && (
+        <WatermarkModal
+          open={true}
+          onClose={() => setWatermarkOpen(false)}
+          photos={photos}
+          folders={folderNames}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+          onSaveCopies={async (entries) => {
+            const files: File[] = [];
+            const folderMap: Record<string, string> = {};
+            const dateTakenMap: Record<string, number> = {};
+            for (const e of entries) {
+              files.push(e.file);
+              const k = `${e.file.name.toLowerCase()}|${e.file.size}|${e.file.lastModified || 0}`;
+              folderMap[k] = e.folder;
+              dateTakenMap[k] = e.dateMs;
+            }
+            const res = await handleImportFiles(files, {
+              folderMap,
+              dateTakenMap,
+              fastMode: true,
+            });
+            return res.added;
+          }}
+        />
+      )}
+
+      {privacyOpen && (
+        <PrivacyStripperModal
+          open={true}
+          onClose={() => setPrivacyOpen(false)}
+          photos={photos}
+          onStripMetadata={async (ids, keepDate) => {
+            const idSet = new Set(ids);
+            const changed: PhotoItem[] = [];
+            for (const item of photosRef.current) {
+              if (!idSet.has(item.id) || isVideoMedia(item)) continue;
+              const srcBlob = item.ob || item.blob;
+              if (!srcBlob) continue;
+              // Re-encode via canvas to strip all embedded EXIF/GPS binary segments
+              const cleanBlob = await new Promise<Blob | null>((resolve) => {
+                const url = URL.createObjectURL(srcBlob);
+                const img = new Image();
+                img.onload = () => {
+                  const canvas = document.createElement('canvas');
+                  canvas.width = img.naturalWidth;
+                  canvas.height = img.naturalHeight;
+                  const ctx = canvas.getContext('2d');
+                  if (!ctx) {
+                    URL.revokeObjectURL(url);
+                    return resolve(null);
+                  }
+                  ctx.drawImage(img, 0, 0);
+                  canvas.toBlob(
+                    (out) => {
+                      URL.revokeObjectURL(url);
+                      resolve(out);
+                    },
+                    'image/jpeg',
+                    0.94
+                  );
+                };
+                img.onerror = () => {
+                  URL.revokeObjectURL(url);
+                  resolve(null);
+                };
+                img.src = url;
+              });
+              if (!cleanBlob) continue;
+              const cleanUrl = URL.createObjectURL(cleanBlob);
+              changed.push({
+                ...item,
+                ob: cleanBlob,
+                origSrc: cleanUrl,
+                place: '',
+                exif: {
+                  originalFileName: item.name,
+                  originalMimeType: 'image/jpeg',
+                  originalLastModified: keepDate ? item.ts : Date.now(),
+                  hasEmbeddedMetadata: false,
+                  dateParserVersion: DATE_PARSER_VERSION,
+                },
+                ...(keepDate ? {} : { dsrc: 'your edit' }),
+              });
+            }
+            if (changed.length > 0) {
+              const map = new Map(changed.map((c) => [c.id, c]));
+              setPhotos((prev) => prev.map((p) => map.get(p.id) || p));
+              await putPhotosToDb(changed);
+            }
+            return { stripped: changed.length };
+          }}
+        />
+      )}
+
+      <ColorExplorerModal
+        open={colorExplorerOpen}
+        onClose={() => setColorExplorerOpen(false)}
+        photos={photos}
+        onOpenPhoto={openInMainOpener}
+      />
+
+      <TimeMachineModal
+        open={timeMachineOpen}
+        onClose={() => setTimeMachineOpen(false)}
+        photos={photos}
+        onOpenPhoto={openInMainOpener}
+        onPlaySlideshow={(list) => {
+          setSlideshowOverride(list);
+          setSlideshowModalOpen(true);
+        }}
+      />
+
+      {contactSheetOpen && (
+        <ContactSheetModal
+          open={true}
+          onClose={() => setContactSheetOpen(false)}
+          photos={photos}
+          folders={folderNames}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+        />
+      )}
+
+      {tagManagerOpen && (
+        <TagManagerModal
+          open={true}
+          onClose={() => setTagManagerOpen(false)}
+          photos={photos}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+          onBulkAddTag={async (ids, tag) => {
+            const idSet = new Set(ids);
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (!idSet.has(p.id)) return p;
+                if ((p.tags || []).some((t) => t.toLowerCase() === tag)) return p;
+                const next = { ...p, tags: [...(p.tags || []), tag] };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+          onRenameTag={async (oldTag, newTag) => {
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (!(p.tags || []).some((t) => t.toLowerCase() === oldTag)) return p;
+                const nextTags = Array.from(
+                  new Set((p.tags || []).map((t) => (t.toLowerCase() === oldTag ? newTag : t)))
+                );
+                const next = { ...p, tags: nextTags };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+          onDeleteTag={async (tag) => {
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (!(p.tags || []).some((t) => t.toLowerCase() === tag)) return p;
+                const next = {
+                  ...p,
+                  tags: (p.tags || []).filter((t) => t.toLowerCase() !== tag),
+                };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+        />
+      )}
+
+      {healthOpen && (
+        <LibraryHealthModal
+          open={true}
+          onClose={() => setHealthOpen(false)}
+          photos={photos}
+          onEmptyTrash={async () => {
+            const trashIds = photosRef.current.filter((p) => p.del).map((p) => p.id);
+            if (!trashIds.length) return 0;
+            const trashSet = new Set(trashIds);
+            setPhotos((prev) => prev.filter((p) => !trashSet.has(p.id)));
+            await deletePhotosFromDb(trashIds);
+            return trashIds.length;
+          }}
+          onRepairThumbs={async () => {
+            const changed: PhotoItem[] = [];
+            for (const p of photosRef.current) {
+              if (p.del || isVideoMedia(p) || (p.thumbBlob && p.thumbSrc)) continue;
+              const fallback = p.blob || p.ob;
+              if (!fallback) continue;
+              changed.push({
+                ...p,
+                thumbBlob: fallback,
+                thumbSrc: p.src || URL.createObjectURL(fallback),
+              });
+            }
+            if (changed.length) {
+              const map = new Map(changed.map((c) => [c.id, c]));
+              setPhotos((prev) => prev.map((p) => map.get(p.id) || p));
+              await putPhotosToDb(changed);
+            }
+            return { repaired: changed.length };
+          }}
+        />
+      )}
+
+      <RatingsFilterModal
+        open={ratingsOpen}
+        onClose={() => setRatingsOpen(false)}
+        photos={photos}
+        ratings={photoRatings}
+        notes={photoNotes}
+        selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+        onBatchRate={(ids, stars) => {
+          const next = { ...photoRatings };
+          for (const id of ids) {
+            if (stars <= 0) delete next[id];
+            else next[id] = stars;
+          }
+          setPhotoRatings(next);
+          void kvSet('bw-photo-ratings', { ratings: next, notes: photoNotes });
+        }}
+        onSetNote={(photoId, note) => {
+          const next = { ...photoNotes };
+          if (!note.trim()) delete next[photoId];
+          else next[photoId] = note.trim();
+          setPhotoNotes(next);
+          void kvSet('bw-photo-ratings', { ratings: photoRatings, notes: next });
+        }}
+        onOpenPhoto={openInMainOpener}
+      />
+
+      {batchResizeOpen && (
+        <BatchResizeModal
+          open={true}
+          onClose={() => setBatchResizeOpen(false)}
+          photos={photos}
+          folders={folderNames}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+          onSaveCopies={async (entries) => {
+            const files: File[] = [];
+            const folderMap: Record<string, string> = {};
+            const dateTakenMap: Record<string, number> = {};
+            for (const e of entries) {
+              files.push(e.file);
+              const k = `${e.file.name.toLowerCase()}|${e.file.size}|${e.file.lastModified || 0}`;
+              folderMap[k] = e.folder;
+              dateTakenMap[k] = e.dateMs;
+            }
+            const res = await handleImportFiles(files, {
+              folderMap,
+              dateTakenMap,
+              fastMode: true,
+            });
+            return res.added;
+          }}
+        />
+      )}
+
+      {gifMakerOpen && (
+        <GifMakerModal
+          open={true}
+          onClose={() => setGifMakerOpen(false)}
+          photos={photos}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+        />
+      )}
+
+      <HistogramModal
+        open={histogramOpen}
+        onClose={() => setHistogramOpen(false)}
+        photos={photos}
+        selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+      />
+
+      <BeforeAfterModal
+        open={beforeAfterOpen}
+        onClose={() => setBeforeAfterOpen(false)}
+        photos={photos}
+        selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+      />
+
+      {locationTaggerOpen && (
+        <LocationTaggerModal
+          open={true}
+          onClose={() => setLocationTaggerOpen(false)}
+          photos={photos}
+          folders={folderNames}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+          onApplyLocation={async (ids, place, lat, lng) => {
+            const idSet = new Set(ids);
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (!idSet.has(p.id)) return p;
+                const next: PhotoItem = {
+                  ...p,
+                  place,
+                  exif: {
+                    ...p.exif,
+                    lat,
+                    lng,
+                  },
+                };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+        />
+      )}
+
+      <CatalogExportModal
+        open={catalogExportOpen}
+        onClose={() => setCatalogExportOpen(false)}
+        photos={photos}
+        ratings={photoRatings}
+        notes={photoNotes}
+      />
+
+      {albumManagerOpen && (
+        <AlbumManagerModal
+          open={true}
+          onClose={() => setAlbumManagerOpen(false)}
+          photos={photos}
+          folders={folderNames}
+          onRenameAlbum={async (oldName, newName) => {
+            if (!newName || oldName === newName) return;
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (p.folder !== oldName) return p;
+                const next = { ...p, folder: newName };
+                changed.push(next);
+                return next;
+              })
+            );
+            setCustomFolders((prev) =>
+              Array.from(new Set(prev.map((f) => (f === oldName ? newName : f))))
+            );
+            if (currentFolder === oldName) setCurrentFolder(newName);
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+          onMergeAlbums={async (source, target) => {
+            if (!source || !target || source === target) return;
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (p.folder !== source) return p;
+                const next = { ...p, folder: target };
+                changed.push(next);
+                return next;
+              })
+            );
+            setCustomFolders((prev) => prev.filter((f) => f !== source));
+            if (currentFolder === source) setCurrentFolder(target);
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+          onTrashAlbum={async (name) => {
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (p.folder !== name || p.del) return p;
+                const next = { ...p, del: true };
+                changed.push(next);
+                return next;
+              })
+            );
+            setCustomFolders((prev) => prev.filter((f) => f !== name));
+            if (currentFolder === name) setView('folders');
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+        />
+      )}
+
+      <LoupeModal
+        open={loupeOpen}
+        onClose={() => setLoupeOpen(false)}
+        photos={photos}
+        selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+      />
+
+      <CarouselSlicerModal
+        open={slicerOpen}
+        onClose={() => setSlicerOpen(false)}
+        photos={photos}
+        selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+      />
+
+      <WallpaperPreviewModal
+        open={wallpaperOpen}
+        onClose={() => setWallpaperOpen(false)}
+        photos={photos}
+        selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+      />
+
+      {captionOpen && (
+        <CaptionStudioModal
+          open={true}
+          onClose={() => setCaptionOpen(false)}
+          photos={photos}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+          onSaveCopy={async (file, folder, dateMs) => {
+            const k = `${file.name.toLowerCase()}|${file.size}|${file.lastModified || 0}`;
+            await handleImportFiles([file], {
+              folderMap: { [k]: folder },
+              dateTakenMap: { [k]: dateMs },
+              fastMode: true,
+            });
+          }}
+        />
+      )}
+
+      <LibraryLogModal
+        open={libraryLogOpen}
+        onClose={() => setLibraryLogOpen(false)}
+        photos={photos}
+        onOpenBackup={() => setExportOpen(true)}
+      />
+
+      {collageOpen && (
+        <CollageMakerModal
+          open={true}
+          onClose={() => setCollageOpen(false)}
+          photos={photos}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+          onSaveCopy={async (file, folder, dateMs) => {
+            const k = `${file.name.toLowerCase()}|${file.size}|${file.lastModified || 0}`;
+            await handleImportFiles([file], {
+              folderMap: { [k]: folder },
+              dateTakenMap: { [k]: dateMs },
+              fastMode: true,
+            });
+          }}
+        />
+      )}
+
+      {pdfBookOpen && (
+        <PdfBookModal
+          open={true}
+          onClose={() => setPdfBookOpen(false)}
+          photos={photos}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+        />
+      )}
+
+      {burstFinderOpen && (
+        <BurstFinderModal
+          open={true}
+          onClose={() => setBurstFinderOpen(false)}
+          photos={photos}
+          onTrashIds={async (ids) => {
+            const idSet = new Set(ids);
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (!idSet.has(p.id) || p.del) return p;
+                const next = { ...p, del: true };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+        />
+      )}
+
+      {cameraInsightsOpen && (
+        <CameraInsightsModal
+          open={true}
+          onClose={() => setCameraInsightsOpen(false)}
+          photos={photos}
+          onBatchAction={async (ids, action) => {
+            const idSet = new Set(ids);
+            const changed: PhotoItem[] = [];
+            setPhotos((prev) =>
+              prev.map((p) => {
+                if (!idSet.has(p.id)) return p;
+                const next = {
+                  ...p,
+                  fav: action.fav !== undefined ? action.fav : p.fav,
+                  folder: action.folder !== undefined ? action.folder : p.folder,
+                };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (action.folder) {
+              setCustomFolders((prev) =>
+                prev.includes(action.folder!) ? prev : [...prev, action.folder!]
+              );
+            }
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+        />
+      )}
+
+      {smartRulesOpen && (
+        <SmartRulesModal
+          open={true}
+          onClose={() => setSmartRulesOpen(false)}
+          photos={photos}
+          onApplyUpdates={async (updates) => {
+            const byId = new Map(updates.map((u) => [u.id, u]));
+            const changed: PhotoItem[] = [];
+            const newFolders = new Set<string>();
+            setPhotos((prev) =>
+              prev.map((p) => {
+                const u = byId.get(p.id);
+                if (!u) return p;
+                const nextTags = u.addTag
+                  ? Array.from(new Set([...(p.tags || []), u.addTag]))
+                  : p.tags;
+                if (u.folder) newFolders.add(u.folder);
+                const next: PhotoItem = {
+                  ...p,
+                  folder: u.folder !== undefined ? u.folder : p.folder,
+                  tags: nextTags,
+                  fav: u.fav !== undefined ? u.fav : p.fav,
+                  archived: u.archived !== undefined ? u.archived : p.archived,
+                };
+                changed.push(next);
+                return next;
+              })
+            );
+            if (newFolders.size > 0) {
+              setCustomFolders((prev) => Array.from(new Set([...prev, ...newFolders])));
+            }
+            if (changed.length) await putPhotosToDb(changed);
+          }}
+        />
+      )}
+
+      {colorPopOpen && (
+        <ColorPopModal
+          open={true}
+          onClose={() => setColorPopOpen(false)}
+          photos={photos}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+          onSaveCopy={async (file, folder, dateMs) => {
+            const k = `${file.name.toLowerCase()}|${file.size}|${file.lastModified || 0}`;
+            await handleImportFiles([file], {
+              folderMap: { [k]: folder },
+              dateTakenMap: { [k]: dateMs },
+              fastMode: true,
+            });
+          }}
+        />
+      )}
+
+      <WifiSyncModal open={wifiSyncOpen} onClose={() => setWifiSyncOpen(false)} />
+
+      {fixDatesOpen && (
+        <FixDatesModal
+          open={true}
+          onClose={() => setFixDatesOpen(false)}
+          photos={photos}
+          folders={folderNames}
+          selectedIds={selectedIds.size > 0 ? selectedIds : undefined}
+          onAutoRescanFlagged={handleAutoRescanFlagged}
+          onBatchSetDate={handleBatchSetDate}
+        />
+      )}
+
+      {albumOptionsName &&
+        (() => {
+          const orderedNames = folderSummaries.map((x) => x.name);
+          const idx = orderedNames.indexOf(albumOptionsName);
+          const targetSummary = folderSummaries.find((x) => x.name === albumOptionsName);
+          const isPinned = pinnedFolders.includes(albumOptionsName);
+          const moveAlbum = (delta: -1 | 1) => {
+            const targetIdx = idx + delta;
+            if (idx < 0 || targetIdx < 0 || targetIdx >= orderedNames.length) return;
+            const nextOrder = [...orderedNames];
+            const [moved] = nextOrder.splice(idx, 1);
+            nextOrder.splice(targetIdx, 0, moved);
+            updateAlbumPrefs(pinnedFolders, nextOrder, folderCovers);
+          };
+          return (
+            <AlbumCoverModal
+              open={true}
+              albumName={albumOptionsName}
+              items={targetSummary?.items || []}
+              currentCoverId={folderCovers[albumOptionsName]}
+              isPinned={isPinned}
+              canMoveLeft={idx > 0}
+              canMoveRight={idx >= 0 && idx < orderedNames.length - 1}
+              onClose={() => setAlbumOptionsName(null)}
+              onTogglePin={() => {
+                const nextPinned = isPinned
+                  ? pinnedFolders.filter((n) => n !== albumOptionsName)
+                  : [albumOptionsName, ...pinnedFolders];
+                updateAlbumPrefs(nextPinned, folderOrder, folderCovers);
+              }}
+              onMoveLeft={() => moveAlbum(-1)}
+              onMoveRight={() => moveAlbum(1)}
+              onSelectCover={(photoId) => {
+                const nextCovers = { ...folderCovers };
+                if (photoId === null) delete nextCovers[albumOptionsName];
+                else nextCovers[albumOptionsName] = photoId;
+                updateAlbumPrefs(pinnedFolders, folderOrder, nextCovers);
+              }}
+            />
+          );
+        })()}
 
       {/* Hidden fallback directory picker for Upload All on browsers without showDirectoryPicker */}
       <input

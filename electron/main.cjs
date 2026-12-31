@@ -1,4 +1,5 @@
 const { app, BrowserWindow, shell, Menu, ipcMain } = require('electron');
+const crypto = require('crypto');
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
@@ -335,6 +336,421 @@ function registerDesktopIpcHandlers() {
       return { error: 'Failed to read file' };
     }
   });
+
+  // ---- Auto-Watch Folders (Live Sync on PC, photos only) ----
+  ipcMain.handle('bw:set-auto-watch', (_event, enabled) => {
+    setAutoWatchEnabled(Boolean(enabled));
+    return { enabled: autoWatchEnabled, roots: Array.from(activeWatchRoots) };
+  });
+
+  ipcMain.handle('bw:get-auto-watch', () => ({
+    enabled: autoWatchEnabled,
+    roots: Array.from(activeWatchRoots),
+  }));
+
+  // ---- PC-to-Phone LAN Wi-Fi Sync Server ----
+  ipcMain.handle('bw:wifi-sync-start', async () => startWifiSyncServer());
+  ipcMain.handle('bw:wifi-sync-stop', () => {
+    stopWifiSyncServer();
+    return { running: false };
+  });
+  ipcMain.handle('bw:wifi-sync-status', () => getWifiSyncStatus());
+}
+
+// ============================================================
+// Auto-Watch Folders (debounced recursive photo watcher)
+// ============================================================
+let autoWatchEnabled = false;
+const activeWatchers = [];
+const activeWatchRoots = new Set();
+const pendingWatchPaths = new Set();
+let watchFlushTimer = null;
+
+function stopAutoWatch() {
+  for (const w of activeWatchers) {
+    try {
+      w.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+  activeWatchers.length = 0;
+  activeWatchRoots.clear();
+  pendingWatchPaths.clear();
+  if (watchFlushTimer) {
+    clearTimeout(watchFlushTimer);
+    watchFlushTimer = null;
+  }
+}
+
+function flushWatchedPhotos() {
+  watchFlushTimer = null;
+  if (!mainWindow || mainWindow.isDestroyed() || pendingWatchPaths.size === 0) {
+    pendingWatchPaths.clear();
+    return;
+  }
+  const pathsToCheck = Array.from(pendingWatchPaths);
+  pendingWatchPaths.clear();
+  const discovered = [];
+
+  for (const filePath of pathsToCheck) {
+    try {
+      const ext = path.extname(filePath).toLowerCase();
+      if (!IMAGE_EXT_SET.has(ext)) continue; // photos only
+      if (!fs.existsSync(filePath)) continue;
+      const stat = fs.statSync(filePath);
+      if (!stat.isFile() || stat.size <= 0) continue;
+      const real = fs.realpathSync(filePath);
+      const folder = normalizeFolderLabel(path.basename(path.dirname(real)), false);
+      discovered.push({
+        path: real,
+        name: path.basename(real),
+        size: stat.size,
+        mtimeMs: Math.round(stat.mtimeMs || 0),
+        birthtimeMs: Math.round(stat.birthtimeMs || 0),
+        folder,
+        isVideo: false,
+        mimeType: EXT_TO_MIME[ext] || 'image/jpeg',
+      });
+    } catch {
+      // skip transient/locked file
+    }
+  }
+
+  if (discovered.length > 0 && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('bw:new-photos-detected', discovered);
+  }
+}
+
+function setAutoWatchEnabled(enabled) {
+  autoWatchEnabled = Boolean(enabled);
+  stopAutoWatch();
+  if (!autoWatchEnabled) return;
+
+  const roots = getGalleryRootCandidates(false);
+  for (const root of roots) {
+    allowedMediaRoots.add(root.real);
+    activeWatchRoots.add(root.name);
+    try {
+      const watcher = fs.watch(
+        root.real,
+        { recursive: process.platform === 'win32' || process.platform === 'darwin' },
+        (_eventType, filename) => {
+          if (!filename) return;
+          const rel = String(filename);
+          const parts = rel.split(/[\\/]/);
+          if (parts.some((p) => p && (SKIP_DIR_NAMES.has(p.toLowerCase()) || (p.startsWith('.') && p.length > 1)))) {
+            return;
+          }
+          const ext = path.extname(rel).toLowerCase();
+          if (!IMAGE_EXT_SET.has(ext)) return;
+          pendingWatchPaths.add(path.join(root.real, rel));
+          if (watchFlushTimer) clearTimeout(watchFlushTimer);
+          watchFlushTimer = setTimeout(flushWatchedPhotos, 600);
+        }
+      );
+      watcher.on('error', () => {
+        // ignore transient watcher errors
+      });
+      activeWatchers.push(watcher);
+    } catch {
+      // skip unwatchable folder
+    }
+  }
+}
+
+// ============================================================
+// PC-to-Phone LAN Wi-Fi Sync Server (PIN-protected)
+// ============================================================
+let wifiSyncServer = null;
+let wifiSyncPort = 0;
+let wifiSyncToken = '';
+let wifiSyncReceivedCount = 0;
+
+function getLanIpv4Addresses() {
+  const out = [];
+  const ifaces = os.networkInterfaces();
+  for (const name of Object.keys(ifaces)) {
+    for (const info of ifaces[name] || []) {
+      if (info.family === 'IPv4' && !info.internal) {
+        out.push(info.address);
+      }
+    }
+  }
+  return out;
+}
+
+function tokensMatch(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || !expected) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function getWifiSyncStatus() {
+  const ips = getLanIpv4Addresses();
+  const running = Boolean(wifiSyncServer && wifiSyncPort > 0);
+  return {
+    running,
+    port: running ? wifiSyncPort : 0,
+    pin: running ? wifiSyncToken : '',
+    urls: running ? ips.map((ip) => `http://${ip}:${wifiSyncPort}/?token=${wifiSyncToken}`) : [],
+    receivedCount: wifiSyncReceivedCount,
+  };
+}
+
+function stopWifiSyncServer() {
+  if (wifiSyncServer) {
+    try {
+      wifiSyncServer.close();
+    } catch {
+      // ignore close errors
+    }
+    wifiSyncServer = null;
+  }
+  wifiSyncPort = 0;
+  wifiSyncToken = '';
+}
+
+function sanitizeUploadFilename(rawName) {
+  const base = path.basename(String(rawName || 'photo.jpg')).replace(/[^\w.\- ()]/g, '_').trim();
+  const safe = base || 'photo.jpg';
+  const ext = path.extname(safe).toLowerCase();
+  if (!IMAGE_EXT_SET.has(ext)) return null;
+  return safe.slice(0, 120);
+}
+
+const WIFI_UPLOAD_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Wi-Fi Photo Sync</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#050608;color:#f5f7fa;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+  .card{width:100%;max-width:420px;background:#0f1117;border:1px solid rgba(255,255,255,.1);border-radius:24px;padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.6)}
+  h1{margin:0 0 6px;font-size:20px}
+  p{margin:0 0 18px;font-size:13px;color:#9aa3b2;line-height:1.45}
+  .pin{width:100%;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:#07080b;color:#fff;font-size:16px;letter-spacing:.2em;text-align:center;margin-bottom:14px}
+  .btn{width:100%;padding:14px;border:0;border-radius:16px;background:#2d8cff;color:#fff;font-weight:600;font-size:15px;cursor:pointer}
+  .btn:disabled{opacity:.55}
+  .status{margin-top:14px;font-size:13px;color:#7ab8ff;min-height:20px;text-align:center}
+  .bar{height:6px;background:rgba(255,255,255,.1);border-radius:999px;overflow:hidden;margin-top:8px;display:none}
+  .fill{height:100%;width:0;background:#2d8cff;transition:width .18s}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Wi-Fi Photo Sync</h1>
+    <p>Send photos straight to your Windows 11 PC over local Wi-Fi. Original dates are preserved automatically.</p>
+    <input id="pin" class="pin" inputmode="numeric" maxlength="6" placeholder="6-digit PIN" />
+    <input id="picker" type="file" accept="image/*" multiple hidden />
+    <button id="go" class="btn">Choose &amp; Send Photos</button>
+    <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
+    <div class="status" id="status"></div>
+  </div>
+<script>
+const params = new URLSearchParams(location.search);
+const pinEl = document.getElementById('pin');
+const picker = document.getElementById('picker');
+const go = document.getElementById('go');
+const statusEl = document.getElementById('status');
+const bar = document.getElementById('bar');
+const fill = document.getElementById('fill');
+if (params.get('token')) pinEl.value = params.get('token');
+go.onclick = () => {
+  if (pinEl.value.trim().length < 4) { statusEl.textContent = 'Enter the 6-digit PIN shown on your PC.'; return; }
+  picker.click();
+};
+picker.onchange = async () => {
+  const files = Array.from(picker.files || []).filter(f => f.type.startsWith('image/'));
+  if (!files.length) return;
+  const token = pinEl.value.trim();
+  go.disabled = true;
+  bar.style.display = 'block';
+  let ok = 0, fail = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    statusEl.textContent = 'Sending ' + (i + 1) + '/' + files.length + ' · ' + f.name;
+    fill.style.width = Math.round((i / files.length) * 100) + '%';
+    try {
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        headers: {
+          'x-sync-token': token,
+          'x-filename': encodeURIComponent(f.name),
+          'x-last-modified': String(f.lastModified || Date.now()),
+          'content-type': f.type || 'application/octet-stream'
+        },
+        body: f
+      });
+      if (res.ok) ok++; else fail++;
+    } catch { fail++; }
+  }
+  fill.style.width = '100%';
+  statusEl.textContent = 'Sent ' + ok + ' photo' + (ok === 1 ? '' : 's') + (fail ? ' (' + fail + ' failed)' : '') + '!';
+  go.disabled = false;
+  picker.value = '';
+};
+</script>
+</body>
+</html>`;
+
+async function startWifiSyncServer() {
+  if (wifiSyncServer && wifiSyncPort > 0) {
+    return getWifiSyncStatus();
+  }
+  wifiSyncToken = String(crypto.randomInt(100000, 999999));
+  wifiSyncReceivedCount = 0;
+
+  const wifiDir = path.join(app.getPath('pictures') || os.homedir(), 'WiFi Sync');
+  try {
+    fs.mkdirSync(wifiDir, { recursive: true });
+    allowedMediaRoots.add(fs.realpathSync(wifiDir));
+  } catch {
+    // ignore if directory cannot be created yet
+  }
+
+  const MAX_WIFI_BYTES = 60 * 1024 * 1024;
+  wifiSyncServer = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const token = req.headers['x-sync-token'] || reqUrl.searchParams.get('token') || '';
+
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'x-sync-token, x-filename, x-last-modified, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname === '/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(WIFI_UPLOAD_HTML);
+      return;
+    }
+
+    if (!tokensMatch(String(token), wifiSyncToken)) {
+      res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'Invalid pairing PIN' }));
+      return;
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname === '/api/ping') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, name: os.hostname() }));
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/upload') {
+      let decodedName = 'photo.jpg';
+      try {
+        decodedName = decodeURIComponent(String(req.headers['x-filename'] || 'photo.jpg'));
+      } catch {
+        decodedName = 'photo.jpg';
+      }
+      const safeName = sanitizeUploadFilename(decodedName);
+      if (!safeName) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Only photo files are accepted' }));
+        return;
+      }
+
+      const chunks = [];
+      let total = 0;
+      let aborted = false;
+      req.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > MAX_WIFI_BYTES) {
+          aborted = true;
+          res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'File too large (max 60 MB)' }));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (aborted) return;
+        try {
+          fs.mkdirSync(wifiDir, { recursive: true });
+          const realWifiDir = fs.realpathSync(wifiDir);
+          allowedMediaRoots.add(realWifiDir);
+
+          let outPath = path.join(realWifiDir, safeName);
+          if (fs.existsSync(outPath)) {
+            const parsed = path.parse(safeName);
+            outPath = path.join(realWifiDir, `${parsed.name}_${Date.now()}${parsed.ext}`);
+          }
+          const buf = Buffer.concat(chunks);
+          fs.writeFileSync(outPath, buf);
+
+          const lmRaw = Number(req.headers['x-last-modified'] || 0);
+          if (Number.isFinite(lmRaw) && lmRaw > 631152000000 && lmRaw <= Date.now() + 2 * 86400000) {
+            const d = new Date(lmRaw);
+            try {
+              fs.utimesSync(outPath, d, d);
+            } catch {
+              // ignore utimes errors
+            }
+          }
+
+          const stat = fs.statSync(outPath);
+          const ext = path.extname(outPath).toLowerCase();
+          wifiSyncReceivedCount++;
+          const payload = {
+            path: outPath,
+            name: path.basename(outPath),
+            size: stat.size,
+            mtimeMs: Math.round(stat.mtimeMs || 0),
+            birthtimeMs: Math.round(stat.birthtimeMs || 0),
+            folder: 'WiFi Sync',
+            isVideo: false,
+            mimeType: EXT_TO_MIME[ext] || 'image/jpeg',
+          };
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('bw:wifi-photo-received', payload);
+          }
+
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, name: payload.name, size: payload.size }));
+        } catch {
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Failed to save photo' }));
+        }
+      });
+      return;
+    }
+
+    res.writeHead(404);
+    res.end('Not Found');
+  });
+
+  await new Promise((resolve, reject) => {
+    const onErr = (err) => {
+      if (err && err.code === 'EADDRINUSE') {
+        wifiSyncServer.listen(0, '0.0.0.0', () => {
+          const addr = wifiSyncServer.address();
+          wifiSyncPort = typeof addr === 'object' && addr ? addr.port : 0;
+          resolve();
+        });
+      } else {
+        reject(err);
+      }
+    };
+    wifiSyncServer.once('error', onErr);
+    wifiSyncServer.listen(41748, '0.0.0.0', () => {
+      wifiSyncServer.removeListener('error', onErr);
+      const addr = wifiSyncServer.address();
+      wifiSyncPort = typeof addr === 'object' && addr ? addr.port : 41748;
+      resolve();
+    });
+  });
+
+  return getWifiSyncStatus();
 }
 
 function resolveDistDir() {
@@ -523,6 +939,8 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => {
+    stopAutoWatch();
+    stopWifiSyncServer();
     if (staticServer) {
       try {
         staticServer.close();

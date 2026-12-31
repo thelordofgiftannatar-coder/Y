@@ -83,6 +83,14 @@ const SKIP_DIRS = new Set([
   'android/data',
 ]);
 
+export interface WifiSyncStatus {
+  running: boolean;
+  port: number;
+  pin: string;
+  urls: string[];
+  receivedCount: number;
+}
+
 interface BillWorldDesktopBridge {
   isDesktop?: boolean;
   scanAllGallery(opts?: { includeVideos?: boolean }): Promise<{
@@ -99,9 +107,16 @@ interface BillWorldDesktopBridge {
     skippedTooLarge?: boolean;
     error?: string;
   }>;
+  setAutoWatch?(enabled: boolean): Promise<{ enabled: boolean; roots: string[] }>;
+  getAutoWatch?(): Promise<{ enabled: boolean; roots: string[] }>;
+  onNewPhotosDetected?(cb: (items: ThaneDesktopMediaItem[]) => void): () => void;
+  wifiSyncStart?(): Promise<WifiSyncStatus>;
+  wifiSyncStop?(): Promise<{ running: boolean }>;
+  wifiSyncStatus?(): Promise<WifiSyncStatus>;
+  onWifiPhotoReceived?(cb: (item: ThaneDesktopMediaItem) => void): () => void;
 }
 
-function getDesktopBridge(): BillWorldDesktopBridge | null {
+export function getDesktopBridge(): BillWorldDesktopBridge | null {
   if (typeof window === 'undefined') return null;
   const bridge = (window as unknown as { billWorldDesktop?: BillWorldDesktopBridge }).billWorldDesktop;
   return bridge && bridge.isDesktop && typeof bridge.scanAllGallery === 'function' ? bridge : null;
@@ -109,6 +124,24 @@ function getDesktopBridge(): BillWorldDesktopBridge | null {
 
 export function isDesktopPcApp(): boolean {
   return getDesktopBridge() !== null;
+}
+
+export function desktopItemsToDiscovered(items: ThaneDesktopMediaItem[]): ThaneDiscoveredItem[] {
+  const floor = 631152000000;
+  const ceiling = Date.now() + 2 * 86_400_000;
+  return items.map((raw) => {
+    const cands = [raw.birthtimeMs, raw.mtimeMs].filter((t) => t > floor && t <= ceiling);
+    const bestDate = cands.length ? Math.min(...cands) : undefined;
+    return {
+      desktop: raw,
+      folder: raw.folder || (raw.isVideo ? 'Videos' : 'Pictures'),
+      dateTakenMs: bestDate,
+      key: `${raw.name.toLowerCase()}|${raw.size}`,
+      name: raw.name,
+      size: raw.size,
+      isVideo: Boolean(raw.isVideo),
+    };
+  });
 }
 
 function getNativePlugin(): ThaneCapacitorPlugin | null {
