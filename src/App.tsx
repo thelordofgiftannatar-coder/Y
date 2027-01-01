@@ -339,6 +339,15 @@ export default function App() {
       return false;
     }
   });
+  const [backgroundModeEnabled, setBackgroundModeEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('bw-bg-mode');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [startOnLoginEnabled, setStartOnLoginEnabled] = useState<boolean>(false);
   const [uploadAllState, setUploadAllState] = useState<{
     active: boolean;
     phase: string;
@@ -897,6 +906,9 @@ export default function App() {
         profileId: string;
         preset: CompressionPreset;
         fastSkipDisplay: boolean;
+        knownWidth?: number;
+        knownHeight?: number;
+        maxDecodeDim?: number;
       }
     ): Promise<PhotoItem> => {
       const isVid = isVideoFile(file);
@@ -914,6 +926,9 @@ export default function App() {
           ? processVideoFile(file)
           : compressImagePipeline(file, cfg.preset, file.name, {
               fastSkipDisplay: cfg.fastSkipDisplay,
+              knownWidth: cfg.knownWidth,
+              knownHeight: cfg.knownHeight,
+              maxDecodeDim: cfg.maxDecodeDim,
             }),
       ]);
 
@@ -1071,10 +1086,16 @@ export default function App() {
 
       const fastSkipDisplay =
         Boolean(options?.fastMode) || (newFiles.length >= 10 && targetRole === 'gallery');
+      const isMobileUa =
+        getThanePlatformMode() === 'android-native' ||
+        /android|iphone|ipad|ipod/i.test(navigator.userAgent || '');
+      const isHugeImport = newFiles.length >= 400;
       const concurrency = Math.min(
         newFiles.length,
-        Math.max(2, Math.min(6, navigator.hardwareConcurrency || 4))
+        isMobileUa ? 1 : Math.max(2, Math.min(6, navigator.hardwareConcurrency || 4))
       );
+      const flushEveryCount = isMobileUa ? (isHugeImport ? 50 : 24) : isHugeImport ? 40 : 16;
+      const flushEveryMs = isMobileUa ? 1400 : 450;
 
       let totalOrig = 0;
       let totalComp = 0;
@@ -1086,7 +1107,9 @@ export default function App() {
 
       const flushBatch = (force = false) => {
         if (pendingFlush.length === 0) return;
-        if (!force && pendingFlush.length < 16 && performance.now() - lastFlushAt < 350) return;
+        if (!force && pendingFlush.length < flushEveryCount && performance.now() - lastFlushAt < flushEveryMs) {
+          return;
+        }
         const batch = pendingFlush.splice(0, pendingFlush.length);
         lastFlushAt = performance.now();
         flushPromise = flushPromise.then(async () => {
@@ -1099,10 +1122,12 @@ export default function App() {
       };
 
       const runWorker = async () => {
+        let processedSinceYield = 0;
         while (true) {
           const idx = cursor++;
           if (idx >= newFiles.length) return;
           const file = newFiles[idx];
+          if (!file) continue;
           try {
             const newPhoto = await processSingleMediaFile(file, {
               folderOverride: options?.folderOverride,
@@ -1119,6 +1144,13 @@ export default function App() {
             flushBatch(false);
           } catch {
             // skip unreadable item
+          }
+          newFiles[idx] = undefined as unknown as File;
+          processedSinceYield++;
+          if ((isMobileUa && processedSinceYield >= 4) || (isHugeImport && processedSinceYield >= 12)) {
+            processedSinceYield = 0;
+            if (isMobileUa) await flushPromise;
+            await new Promise<void>((r) => window.setTimeout(r, isMobileUa ? 16 : 0));
           }
         }
       };
@@ -1210,14 +1242,24 @@ export default function App() {
 
       const reportProgress = (name: string, force = false) => {
         const now = performance.now();
-        if (!force && now - lastProgressAt < 90 && done < total) return;
+        if (!force && now - lastProgressAt < 180 && done < total) return;
         lastProgressAt = now;
         onProgress(done, total, name);
       };
 
+      // Adaptive low-RAM mode: Android WebView stays crash-free on 4,000+ photos by
+      // running sequentially, downsampling decode straight to thumb size, batching React flushes,
+      // and releasing processed File/Blob references immediately after IndexedDB writes.
+      const isAndroid = getThanePlatformMode() === 'android-native';
+      const isHugeBatch = queue.length >= 400;
+      const flushEveryCount = isAndroid ? (isHugeBatch ? 50 : 24) : isHugeBatch ? 40 : 16;
+      const flushEveryMs = isAndroid ? 1400 : 450;
+
       const flushBatch = (force = false) => {
         if (pendingFlush.length === 0) return;
-        if (!force && pendingFlush.length < 16 && performance.now() - lastFlushAt < 350) return;
+        if (!force && pendingFlush.length < flushEveryCount && performance.now() - lastFlushAt < flushEveryMs) {
+          return;
+        }
         const batch = pendingFlush.splice(0, pendingFlush.length);
         lastFlushAt = performance.now();
         flushPromise = flushPromise.then(async () => {
@@ -1226,21 +1268,22 @@ export default function App() {
         });
       };
 
-      // Parallel worker pool: overlaps disk/IPC reads, EXIF parsing, and thumbnail encoding
-      const isAndroid = getThanePlatformMode() === 'android-native';
+      // Parallel worker pool on PC; sequential zero-spike stream on Android to prevent OOM crashes
       const concurrency = Math.min(
         queue.length,
-        isAndroid ? 4 : Math.max(4, Math.min(6, navigator.hardwareConcurrency || 6))
+        isAndroid ? 1 : Math.max(4, Math.min(6, navigator.hardwareConcurrency || 6))
       );
 
       reportProgress(queue[0].name, true);
 
       const runWorker = async () => {
+        let processedSinceYield = 0;
         while (true) {
           if (shouldCancel?.()) return;
           const idx = cursor++;
           if (idx >= queue.length) return;
           const entry = queue[idx];
+          if (!entry) continue;
           try {
             let file: File | null = entry.file || null;
             if (!file && entry.desktop) {
@@ -1258,7 +1301,12 @@ export default function App() {
                 profileId: activeProfileId,
                 preset,
                 fastSkipDisplay: true,
+                knownWidth: entry.native?.width || undefined,
+                knownHeight: entry.native?.height || undefined,
+                maxDecodeDim: isAndroid || isHugeBatch ? 480 : undefined,
               });
+              // Free File reference immediately after ingestion
+              file = null;
               pendingFlush.push(photo);
               added++;
               flushBatch(false);
@@ -1266,8 +1314,18 @@ export default function App() {
           } catch {
             failed++;
           }
+          // Release queue slot so GC can reclaim processed File/MediaStore entries on 4,000-photo runs
+          queue[idx] = undefined as unknown as ThaneDiscoveredItem;
           done++;
           reportProgress(entry.name, false);
+
+          // Wait for IndexedDB flush & yield briefly on Android/huge batches so memory never builds up
+          processedSinceYield++;
+          if ((isAndroid && processedSinceYield >= 4) || (isHugeBatch && processedSinceYield >= 12)) {
+            processedSinceYield = 0;
+            if (isAndroid) await flushPromise;
+            await new Promise<void>((r) => window.setTimeout(r, isAndroid ? 16 : 0));
+          }
         }
       };
 
@@ -1508,11 +1566,102 @@ export default function App() {
         }
       });
     });
+    const unsubBg = bridge.onBackgroundSettingChanged?.((patch) => {
+      if (typeof patch.keepInBackground === 'boolean') {
+        setBackgroundModeEnabled(patch.keepInBackground);
+      }
+      if (typeof patch.autoWatchEnabled === 'boolean') {
+        setAutoWatchEnabled(patch.autoWatchEnabled);
+      }
+    });
     return () => {
       unsubWatch?.();
       unsubWifi?.();
+      unsubBg?.();
     };
   }, [handleThaneSyncItems, hydrated]);
+
+  // Background Upload Mode: Electron tray/close-to-tray + start-on-login sync
+  useEffect(() => {
+    try {
+      localStorage.setItem('bw-bg-mode', backgroundModeEnabled ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    const bridge = getDesktopBridge();
+    if (!hydrated || !bridge?.setBackgroundMode) return;
+    void bridge
+      .setBackgroundMode(backgroundModeEnabled)
+      .then((res) => {
+        if (typeof res?.startOnLogin === 'boolean') setStartOnLoginEnabled(res.startOnLogin);
+      })
+      .catch(() => {});
+  }, [backgroundModeEnabled, hydrated]);
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!hydrated || !bridge?.getBackgroundMode) return;
+    void bridge
+      .getBackgroundMode()
+      .then((res) => {
+        if (typeof res?.startOnLogin === 'boolean') setStartOnLoginEnabled(res.startOnLogin);
+      })
+      .catch(() => {});
+  }, [hydrated]);
+
+  // Keep PC awake & show live tray progress while Upload All is active
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (bridge?.setUploadActive) {
+      void bridge
+        .setUploadActive({
+          active: uploadAllState.active,
+          done: uploadAllState.done,
+          total: uploadAllState.total,
+        })
+        .catch(() => {});
+    }
+  }, [uploadAllState.active, uploadAllState.done, uploadAllState.total]);
+
+  // Screen Wake Lock & leave-tab warning on Web/Android while uploading
+  useEffect(() => {
+    if (!backgroundModeEnabled || !uploadAllState.active) return;
+
+    let released = false;
+    let sentinel: { release: () => Promise<void> } | null = null;
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+
+    const requestLock = async () => {
+      if (released || document.visibilityState !== 'visible' || !nav.wakeLock) return;
+      try {
+        sentinel = await nav.wakeLock.request('screen');
+      } catch {
+        // Wake Lock unsupported or denied
+      }
+    };
+
+    void requestLock();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void requestLock();
+    };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDesktopPcApp()) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    return () => {
+      released = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      if (sentinel) void sentinel.release().catch(() => {});
+    };
+  }, [backgroundModeEnabled, uploadAllState.active]);
 
   // Windows 11 PWA File Handler launchQueue consumer
   useWindowsFileOpener(
@@ -4597,6 +4746,16 @@ export default function App() {
         autoWatchEnabled={autoWatchEnabled}
         autoWatchSupported={isDesktopPcApp()}
         onToggleAutoWatch={(next) => setAutoWatchEnabled(next)}
+        backgroundModeEnabled={backgroundModeEnabled}
+        onToggleBackgroundMode={(next) => setBackgroundModeEnabled(next)}
+        startOnLoginEnabled={startOnLoginEnabled}
+        onToggleStartOnLogin={(next) => {
+          setStartOnLoginEnabled(next);
+          const bridge = getDesktopBridge();
+          if (bridge?.setStartOnLogin) {
+            void bridge.setStartOnLogin(next).catch(() => {});
+          }
+        }}
         onOpenExportBackup={() => setExportOpen(true)}
         onOpenImportBackup={() => setImportBackupOpen(true)}
         onOpenWifiSync={() => setWifiSyncOpen(true)}

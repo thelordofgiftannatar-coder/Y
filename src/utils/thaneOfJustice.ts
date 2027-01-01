@@ -109,6 +109,11 @@ interface BillWorldDesktopBridge {
   }>;
   setAutoWatch?(enabled: boolean): Promise<{ enabled: boolean; roots: string[] }>;
   getAutoWatch?(): Promise<{ enabled: boolean; roots: string[] }>;
+  setBackgroundMode?(enabled: boolean): Promise<{ keepInBackground: boolean; startOnLogin: boolean }>;
+  getBackgroundMode?(): Promise<{ keepInBackground: boolean; startOnLogin: boolean }>;
+  setStartOnLogin?(enabled: boolean): Promise<{ startOnLogin: boolean }>;
+  setUploadActive?(payload: { active: boolean; done: number; total: number }): Promise<{ active: boolean; blocked: boolean }>;
+  onBackgroundSettingChanged?(cb: (patch: { keepInBackground?: boolean; autoWatchEnabled?: boolean }) => void): () => void;
   onNewPhotosDetected?(cb: (items: ThaneDesktopMediaItem[]) => void): () => void;
   wifiSyncStart?(): Promise<WifiSyncStatus>;
   wifiSyncStop?(): Promise<{ running: boolean }>;
@@ -516,13 +521,23 @@ export async function materializeThaneNativeFile(item: ThaneNativeMediaItem): Pr
   if (!plugin) return null;
   const res = await plugin.readMediaItem({ uri: item.uri });
   if (res.skippedTooLarge || !res.base64) return null;
-  const binary = atob(res.base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
+  const b64 = res.base64;
+  // Release plugin result reference early
+  res.base64 = undefined;
+
+  // Decode base64 in 64 KB aligned chunks to prevent giant contiguous JS binary string allocations on Android
+  const CHUNK_CHARS = 65536; // divisible by 4
+  const parts: BlobPart[] = [];
+  for (let offset = 0; offset < b64.length; offset += CHUNK_CHARS) {
+    const slice = atob(b64.slice(offset, offset + CHUNK_CHARS));
+    const bytes = new Uint8Array(slice.length);
+    for (let i = 0; i < slice.length; i++) {
+      bytes[i] = slice.charCodeAt(i);
+    }
+    parts.push(bytes);
   }
   const bestLm = item.dateTakenMs || item.dateModifiedMs || item.dateAddedMs || Date.now();
-  return new File([bytes], item.displayName || `media-${item.id}`, {
+  return new File(parts, item.displayName || `media-${item.id}`, {
     type: res.mimeType || item.mimeType || (item.isVideo ? 'video/mp4' : 'image/jpeg'),
     lastModified: bestLm,
   });

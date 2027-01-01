@@ -1431,7 +1431,10 @@ export async function extractExifAndDate(
   };
 }
 
-async function decodeImageSource(blob: Blob): Promise<{
+async function decodeImageSource(
+  blob: Blob,
+  resizeOpts?: { maxDim?: number; knownWidth?: number; knownHeight?: number }
+): Promise<{
   source: CanvasImageSource;
   width: number;
   height: number;
@@ -1439,11 +1442,25 @@ async function decodeImageSource(blob: Blob): Promise<{
 }> {
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await createImageBitmap(blob);
+      let opts: ImageBitmapOptions | undefined;
+      if (
+        resizeOpts?.maxDim &&
+        resizeOpts.knownWidth &&
+        resizeOpts.knownHeight &&
+        Math.max(resizeOpts.knownWidth, resizeOpts.knownHeight) > resizeOpts.maxDim
+      ) {
+        const scale = resizeOpts.maxDim / Math.max(resizeOpts.knownWidth, resizeOpts.knownHeight);
+        opts = {
+          resizeWidth: Math.max(1, Math.round(resizeOpts.knownWidth * scale)),
+          resizeHeight: Math.max(1, Math.round(resizeOpts.knownHeight * scale)),
+          resizeQuality: 'low',
+        };
+      }
+      const bitmap = opts ? await createImageBitmap(blob, opts) : await createImageBitmap(blob);
       return {
         source: bitmap,
-        width: bitmap.width,
-        height: bitmap.height,
+        width: resizeOpts?.knownWidth || bitmap.width,
+        height: resizeOpts?.knownHeight || bitmap.height,
         cleanup: () => bitmap.close(),
       };
     } catch {
@@ -1589,10 +1606,19 @@ export async function compressImagePipeline(
   origBlob: Blob,
   preset: CompressionPreset = 'balanced',
   fileName = 'image.jpg',
-  options?: { fastSkipDisplay?: boolean }
+  options?: { fastSkipDisplay?: boolean; maxDecodeDim?: number; knownWidth?: number; knownHeight?: number }
 ): Promise<CompressionResult> {
   const t0 = performance.now();
-  const decoded = await decodeImageSource(origBlob);
+  const decoded = await decodeImageSource(
+    origBlob,
+    options?.fastSkipDisplay && options?.maxDecodeDim
+      ? {
+          maxDim: options.maxDecodeDim,
+          knownWidth: options.knownWidth,
+          knownHeight: options.knownHeight,
+        }
+      : undefined
+  );
   const { source, width, height, cleanup } = decoded;
   const aspectRatio = width / Math.max(1, height);
   const origFormat = (origBlob.type.split('/')[1] || fileName.split('.').pop() || 'IMG')
@@ -1667,6 +1693,10 @@ export async function compressImagePipeline(
 
     const compressionMs = Math.max(1, Math.round(performance.now() - t0));
     const ratio = origBlob.size > 0 ? Math.max(0, 1 - displayBlob.size / origBlob.size) : 0;
+
+    // Release thumbnail canvas backing memory immediately (critical for 4000+ photos on Android)
+    thumbCanvas.width = 0;
+    thumbCanvas.height = 0;
 
     return {
       width,

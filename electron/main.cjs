@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, Menu, ipcMain } = require('electron');
+const { app, BrowserWindow, shell, Menu, ipcMain, Tray, nativeImage, powerSaveBlocker } = require('electron');
 const crypto = require('crypto');
 const http = require('http');
 const fs = require('fs');
@@ -51,6 +51,133 @@ const MIME_TYPES = {
 
 let mainWindow = null;
 let staticServer = null;
+let tray = null;
+let isQuitting = false;
+let keepInBackground = true;
+let startOnLogin = false;
+let powerBlockId = null;
+let uploadStatusText = '';
+let trayBalloonShown = false;
+
+function getBgSettingsPath() {
+  return path.join(app.getPath('userData'), 'bg-settings.json');
+}
+
+function loadBgSettings() {
+  try {
+    const raw = fs.readFileSync(getBgSettingsPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.keepInBackground === 'boolean') keepInBackground = parsed.keepInBackground;
+    if (typeof parsed.startOnLogin === 'boolean') startOnLogin = parsed.startOnLogin;
+    if (typeof parsed.autoWatchEnabled === 'boolean') autoWatchEnabled = parsed.autoWatchEnabled;
+  } catch {
+    // defaults apply
+  }
+}
+
+function saveBgSettings() {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(
+      getBgSettingsPath(),
+      JSON.stringify({ keepInBackground, startOnLogin, autoWatchEnabled }),
+      'utf8'
+    );
+  } catch {
+    // ignore write errors
+  }
+}
+
+function resolveAppIconPath() {
+  const candidates = [
+    path.join(__dirname, 'build', 'icon.ico'),
+    path.join(__dirname, 'dist', 'app-icon.ico'),
+    path.join(__dirname, '..', 'dist', 'icon-192.png'),
+    path.join(__dirname, '..', 'public', 'icon-192.png'),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const tooltip = uploadStatusText ? `${APP_TITLE} — ${uploadStatusText}` : `${APP_TITLE} (Background Sync)`;
+  tray.setToolTip(tooltip);
+  const menu = Menu.buildFromTemplate([
+    {
+      label: uploadStatusText ? `Status: ${uploadStatusText}` : 'Running in background',
+      enabled: false,
+    },
+    { type: 'separator' },
+    {
+      label: `Open ${APP_TITLE}`,
+      click: () => {
+        if (mainWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      },
+    },
+    {
+      label: 'Auto-Watch Folders (Photos Only)',
+      type: 'checkbox',
+      checked: autoWatchEnabled,
+      click: (item) => {
+        setAutoWatchEnabled(item.checked);
+        saveBgSettings();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bw:bg-setting-changed', { autoWatchEnabled });
+        }
+        updateTrayMenu();
+      },
+    },
+    {
+      label: 'Keep Running When Closed',
+      type: 'checkbox',
+      checked: keepInBackground,
+      click: (item) => {
+        keepInBackground = item.checked;
+        saveBgSettings();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bw:bg-setting-changed', { keepInBackground });
+        }
+        updateTrayMenu();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit Completely',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function ensureTray() {
+  if (tray) {
+    updateTrayMenu();
+    return tray;
+  }
+  try {
+    const iconPath = resolveAppIconPath();
+    const img = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+    tray = new Tray(img.isEmpty() ? img : img.resize({ width: 16, height: 16 }));
+    tray.on('double-click', () => {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
+    updateTrayMenu();
+  } catch {
+    tray = null;
+  }
+  return tray;
+}
 
 // Allowed root directories discovered by the latest gallery scan (defends against arbitrary file reads)
 const allowedMediaRoots = new Set();
@@ -340,6 +467,8 @@ function registerDesktopIpcHandlers() {
   // ---- Auto-Watch Folders (Live Sync on PC, photos only) ----
   ipcMain.handle('bw:set-auto-watch', (_event, enabled) => {
     setAutoWatchEnabled(Boolean(enabled));
+    saveBgSettings();
+    updateTrayMenu();
     return { enabled: autoWatchEnabled, roots: Array.from(activeWatchRoots) };
   });
 
@@ -347,6 +476,71 @@ function registerDesktopIpcHandlers() {
     enabled: autoWatchEnabled,
     roots: Array.from(activeWatchRoots),
   }));
+
+  // ---- Background Upload Mode, System Tray & Start on Login ----
+  ipcMain.handle('bw:set-background-mode', (_event, enabled) => {
+    keepInBackground = Boolean(enabled);
+    saveBgSettings();
+    if (keepInBackground) ensureTray();
+    else updateTrayMenu();
+    return { keepInBackground, startOnLogin };
+  });
+
+  ipcMain.handle('bw:get-background-mode', () => {
+    try {
+      const loginSettings = app.getLoginItemSettings();
+      if (typeof loginSettings?.openAtLogin === 'boolean') {
+        startOnLogin = loginSettings.openAtLogin;
+      }
+    } catch {
+      // ignore unsupported platforms
+    }
+    return { keepInBackground, startOnLogin };
+  });
+
+  ipcMain.handle('bw:set-start-on-login', (_event, enabled) => {
+    startOnLogin = Boolean(enabled);
+    try {
+      if (process.platform === 'win32' || process.platform === 'darwin') {
+        app.setLoginItemSettings({
+          openAtLogin: startOnLogin,
+          args: startOnLogin ? ['--hidden'] : [],
+        });
+      }
+    } catch {
+      // ignore unsupported platforms
+    }
+    saveBgSettings();
+    return { startOnLogin };
+  });
+
+  ipcMain.handle('bw:set-upload-active', (_event, payload = {}) => {
+    const active = Boolean(payload.active);
+    const done = Number(payload.done) || 0;
+    const total = Number(payload.total) || 0;
+    if (active) {
+      uploadStatusText = total > 0 ? `Uploading ${done}/${total} photos…` : 'Scanning photos…';
+      if (powerBlockId === null || !powerSaveBlocker.isStarted(powerBlockId)) {
+        try {
+          powerBlockId = powerSaveBlocker.start('prevent-app-suspension');
+        } catch {
+          powerBlockId = null;
+        }
+      }
+    } else {
+      uploadStatusText = '';
+      if (powerBlockId !== null) {
+        try {
+          if (powerSaveBlocker.isStarted(powerBlockId)) powerSaveBlocker.stop(powerBlockId);
+        } catch {
+          // ignore
+        }
+        powerBlockId = null;
+      }
+    }
+    updateTrayMenu();
+    return { active, blocked: powerBlockId !== null };
+  });
 
   // ---- PC-to-Phone LAN Wi-Fi Sync Server ----
   ipcMain.handle('bw:wifi-sync-start', async () => startWifiSyncServer());
@@ -857,12 +1051,8 @@ function listenOnStablePort(server) {
   });
 }
 
-function createWindow(url) {
-  const iconCandidates = [
-    path.join(__dirname, 'build', 'icon.ico'),
-    path.join(__dirname, 'dist', 'app-icon.ico'),
-  ];
-  const iconPath = iconCandidates.find((p) => fs.existsSync(p));
+function createWindow(url, startHidden = false) {
+  const iconPath = resolveAppIconPath();
 
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -880,11 +1070,12 @@ function createWindow(url) {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      backgroundThrottling: false,
     },
   });
 
   mainWindow.once('ready-to-show', () => {
-    if (mainWindow) mainWindow.show();
+    if (mainWindow && !startHidden) mainWindow.show();
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
@@ -898,6 +1089,25 @@ function createWindow(url) {
     if (!targetUrl.startsWith('http://127.0.0.1:') && /^https?:\/\//i.test(targetUrl)) {
       event.preventDefault();
       void shell.openExternal(targetUrl);
+    }
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && keepInBackground) {
+      event.preventDefault();
+      mainWindow.hide();
+      const t = ensureTray();
+      if (t && !trayBalloonShown && process.platform === 'win32' && typeof t.displayBalloon === 'function') {
+        trayBalloonShown = true;
+        try {
+          t.displayBalloon({
+            title: APP_TITLE,
+            content: 'Still running in the system tray for background photo uploads & Auto-Watch.',
+          });
+        } catch {
+          // ignore balloon errors
+        }
+      }
     }
   });
 
@@ -919,9 +1129,25 @@ if (!gotLock) {
     }
   });
 
+  app.on('before-quit', () => {
+    isQuitting = true;
+    if (powerBlockId !== null) {
+      try {
+        if (powerSaveBlocker.isStarted(powerBlockId)) powerSaveBlocker.stop(powerBlockId);
+      } catch {
+        // ignore
+      }
+      powerBlockId = null;
+    }
+  });
+
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     app.setAppUserModelId('com.billworld.gallery');
+    loadBgSettings();
+    if (autoWatchEnabled) {
+      setAutoWatchEnabled(true);
+    }
     registerDesktopIpcHandlers();
 
     const distDir = resolveDistDir();
@@ -929,18 +1155,32 @@ if (!gotLock) {
     const port = await listenOnStablePort(staticServer);
     const appUrl = `http://127.0.0.1:${port}/`;
 
-    createWindow(appUrl);
+    const startHidden = process.argv.includes('--hidden') && keepInBackground;
+    ensureTray();
+    createWindow(appUrl, startHidden);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow(appUrl);
+        createWindow(appUrl, false);
+      } else if (mainWindow) {
+        mainWindow.show();
+        mainWindow.focus();
       }
     });
   });
 
   app.on('window-all-closed', () => {
+    if (!isQuitting && keepInBackground) return;
     stopAutoWatch();
     stopWifiSyncServer();
+    if (tray) {
+      try {
+        tray.destroy();
+      } catch {
+        // ignore
+      }
+      tray = null;
+    }
     if (staticServer) {
       try {
         staticServer.close();

@@ -198,7 +198,7 @@ function hydrateRecord(r: StoredPhotoRecord): PhotoItem {
   const safeOrig = r.ob || r.blob;
   const safeDisplay = r.blob || r.ob;
   const origUrl = URL.createObjectURL(safeOrig);
-  const displayUrl = URL.createObjectURL(safeDisplay);
+  const displayUrl = safeDisplay === safeOrig ? origUrl : URL.createObjectURL(safeDisplay);
   const thumbUrl = r.thumbBlob ? URL.createObjectURL(r.thumbBlob) : displayUrl;
   const normalizedTs = resolvePhotoTimestamp(r);
   const d = new Date(normalizedTs);

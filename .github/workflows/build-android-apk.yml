@@ -135,6 +135,9 @@ jobs:
           if 'android:usesCleartextTraffic' not in text:
               text = text.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
 
+          if 'android:largeHeap' not in text:
+              text = text.replace("<application", '<application android:largeHeap="true"', 1)
+
           manifest_path.write_text(text, encoding="utf-8")
 
           # Inject native THANE OF JUSTICE MediaStore Capacitor plugin
@@ -190,7 +193,9 @@ jobs:
               }
           )
           public class ThaneOfJusticePlugin extends Plugin {
-              private static final int MAX_READ_BYTES = 40 * 1024 * 1024;
+              private static final int MAX_READ_BYTES = 24 * 1024 * 1024;
+              private static final java.util.concurrent.ExecutorService READ_EXECUTOR =
+                  java.util.concurrent.Executors.newSingleThreadExecutor();
 
               private boolean hasPerm(String perm) {
                   return ContextCompat.checkSelfPermission(getContext(), perm) == PackageManager.PERMISSION_GRANTED;
@@ -363,7 +368,7 @@ jobs:
                       call.reject("Missing uri");
                       return;
                   }
-                  new Thread(() -> {
+                  READ_EXECUTOR.execute(() -> {
                       try {
                           Uri uri = Uri.parse(uriStr);
                           ContentResolver cr = getContext().getContentResolver();
@@ -373,13 +378,14 @@ jobs:
                                   call.reject("Cannot open media stream");
                                   return;
                               }
-                              ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                              byte[] buf = new byte[16384];
+                              ByteArrayOutputStream bos = new ByteArrayOutputStream(65536);
+                              byte[] buf = new byte[32768];
                               int total = 0;
                               int n;
                               while ((n = is.read(buf)) != -1) {
                                   total += n;
                                   if (total > MAX_READ_BYTES) {
+                                      bos.reset();
                                       JSObject skip = new JSObject();
                                       skip.put("skippedTooLarge", true);
                                       call.resolve(skip);
@@ -387,16 +393,25 @@ jobs:
                                   }
                                   bos.write(buf, 0, n);
                               }
-                              String b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+                              byte[] raw = bos.toByteArray();
+                              bos.reset();
+                              bos = null;
+                              String b64 = Base64.encodeToString(raw, Base64.NO_WRAP);
+                              raw = null;
                               JSObject res = new JSObject();
                               res.put("base64", b64);
                               if (mime != null) res.put("mimeType", mime);
                               call.resolve(res);
                           }
+                      } catch (OutOfMemoryError oom) {
+                          System.gc();
+                          JSObject skip = new JSObject();
+                          skip.put("skippedTooLarge", true);
+                          call.resolve(skip);
                       } catch (Exception ex) {
                           call.reject("Failed reading item: " + ex.getMessage());
                       }
-                  }).start();
+                  });
               }
           }
           """

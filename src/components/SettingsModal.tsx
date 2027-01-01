@@ -31,7 +31,9 @@ import {
   Palette,
   PieChart,
   Play,
+  Power,
   Printer,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -74,6 +76,10 @@ interface SettingsModalProps {
   autoWatchEnabled: boolean;
   autoWatchSupported: boolean;
   onToggleAutoWatch: (enabled: boolean) => void;
+  backgroundModeEnabled: boolean;
+  onToggleBackgroundMode: (enabled: boolean) => void;
+  startOnLoginEnabled: boolean;
+  onToggleStartOnLogin: (enabled: boolean) => void;
   onOpenExportBackup: () => void;
   onOpenImportBackup: () => void;
   onOpenWifiSync: () => void;
@@ -188,6 +194,10 @@ export function SettingsModal({
   autoWatchEnabled,
   autoWatchSupported,
   onToggleAutoWatch,
+  backgroundModeEnabled,
+  onToggleBackgroundMode,
+  startOnLoginEnabled,
+  onToggleStartOnLogin,
   onOpenExportBackup,
   onOpenImportBackup,
   onOpenWifiSync,
@@ -343,7 +353,9 @@ export function SettingsModal({
             matches('Add folder', 'album') ||
             matches('THANE OF JUSTICE', 'storage', 'permission') ||
             matches('Wi-Fi Sync', 'phone', 'lan') ||
-            matches('Auto-Watch Folders', 'live', 'pc')) && (
+            matches('Auto-Watch Folders', 'live', 'pc') ||
+            matches('Background Upload Mode', 'tray', 'background', 'awake', 'leave', 'close') ||
+            matches('Start with Windows', 'boot', 'login', 'startup')) && (
             <section className="space-y-2">
               <div className="px-1 text-[10px] font-semibold tracking-wider text-[var(--tx2)] uppercase">
                 Import &amp; Sync
@@ -441,6 +453,90 @@ export function SettingsModal({
                     <span
                       className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
                         autoWatchEnabled && autoWatchSupported ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
+              )}
+              {matches('Background Upload Mode', 'tray', 'background', 'awake', 'leave', 'close') && (
+                <button
+                  type="button"
+                  onClick={() => onToggleBackgroundMode(!backgroundModeEnabled)}
+                  className="flex w-full items-center gap-3.5 rounded-2xl border border-white/[0.07] bg-white/[0.03] px-3.5 py-3 text-left transition hover:bg-white/[0.08]"
+                  role="switch"
+                  aria-checked={backgroundModeEnabled}
+                >
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                      backgroundModeEnabled
+                        ? 'bg-[#2d8cff]/20 text-[#7ab8ff]'
+                        : 'bg-white/[0.08] text-[var(--tx2)]'
+                    }`}
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-semibold text-white">
+                      Background Upload Mode
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-[var(--tx2)]">
+                      {autoWatchSupported
+                        ? backgroundModeEnabled
+                          ? 'Closing window keeps uploading & watching in tray'
+                          : 'Closing window exits the app immediately'
+                        : backgroundModeEnabled
+                        ? 'Keeps screen awake & warns before leaving mid-upload'
+                        : 'Normal sleep behavior during uploads'}
+                    </div>
+                  </div>
+                  <span
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                      backgroundModeEnabled ? 'bg-[#2d8cff]' : 'bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        backgroundModeEnabled ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
+              )}
+              {autoWatchSupported && matches('Start with Windows', 'boot', 'login', 'startup') && (
+                <button
+                  type="button"
+                  onClick={() => onToggleStartOnLogin(!startOnLoginEnabled)}
+                  className="flex w-full items-center gap-3.5 rounded-2xl border border-white/[0.07] bg-white/[0.03] px-3.5 py-3 text-left transition hover:bg-white/[0.08]"
+                  role="switch"
+                  aria-checked={startOnLoginEnabled}
+                >
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                      startOnLoginEnabled
+                        ? 'bg-emerald-500/20 text-emerald-400'
+                        : 'bg-white/[0.08] text-[#7ab8ff]'
+                    }`}
+                  >
+                    <Power className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-semibold text-white">
+                      Start with Windows
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-[var(--tx2)]">
+                      {startOnLoginEnabled
+                        ? 'Launches silently in the system tray at login'
+                        : 'Launch manually when needed'}
+                    </div>
+                  </div>
+                  <span
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                      startOnLoginEnabled ? 'bg-emerald-500' : 'bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        startOnLoginEnabled ? 'translate-x-6' : 'translate-x-1'
                       }`}
                     />
                   </span>

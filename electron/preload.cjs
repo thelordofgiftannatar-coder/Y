@@ -6,6 +6,16 @@ contextBridge.exposeInMainWorld('billWorldDesktop', {
   readMediaFile: (filePath) => ipcRenderer.invoke('bw:read-media-file', filePath),
   setAutoWatch: (enabled) => ipcRenderer.invoke('bw:set-auto-watch', Boolean(enabled)),
   getAutoWatch: () => ipcRenderer.invoke('bw:get-auto-watch'),
+  setBackgroundMode: (enabled) => ipcRenderer.invoke('bw:set-background-mode', Boolean(enabled)),
+  getBackgroundMode: () => ipcRenderer.invoke('bw:get-background-mode'),
+  setStartOnLogin: (enabled) => ipcRenderer.invoke('bw:set-start-on-login', Boolean(enabled)),
+  setUploadActive: (payload) => ipcRenderer.invoke('bw:set-upload-active', payload || {}),
+  onBackgroundSettingChanged: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const handler = (_event, patch) => callback(patch);
+    ipcRenderer.on('bw:bg-setting-changed', handler);
+    return () => ipcRenderer.removeListener('bw:bg-setting-changed', handler);
+  },
   onNewPhotosDetected: (callback) => {
     if (typeof callback !== 'function') return () => {};
     const handler = (_event, items) => callback(items);
